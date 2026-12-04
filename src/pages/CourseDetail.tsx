@@ -1,0 +1,376 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  Container,
+  Box,
+  Typography,
+  Button,
+  Card,
+  CardContent,
+  List,
+  ListItem,
+  ListItemText,
+  Divider,
+  Chip,
+  IconButton,
+  Alert,
+  LinearProgress,
+} from '@mui/material';
+import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle } from '@mui/icons-material';
+import { courseService } from '../services/courseService';
+import { courseContentService } from '../services/courseContentService';
+import { CursoContenido } from '../types/cursoContenido';
+import { inscripcionService } from '../services/inscripcionService';
+import { useCart } from '../context/CartContext';
+import { useAuth } from '../context/AuthContext';
+import { getDashboardPath } from '../utils/authRoutes';
+
+const CourseDetail: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const course = courseService.getCourseById(id || '');
+  const { addToCart, toggleSaveCourse, isCourseSaved } = useCart();
+  const [contenido, setContenido] = useState<CursoContenido | null>(null);
+
+  useEffect(() => {
+    if (!id) return;
+
+    let cancelled = false;
+    courseContentService
+      .getContenidoCurso(id)
+      .then((data) => {
+        if (!cancelled) setContenido(data);
+      })
+      .catch(() => {
+        if (!cancelled) setContenido(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const saved = course ? isCourseSaved(course.id) : false;
+  const inscripcion =
+    user && course ? inscripcionService.getByUsuarioYCurso(user.id, course.id) : undefined;
+  const estaInscrito = !!inscripcion && inscripcion.estado !== 'cancelada';
+
+  const handleAddToCart = () => {
+    if (course) {
+      addToCart({ ...course, quantity: 1 });
+    }
+  };
+
+  const handleEnroll = () => {
+    if (!course) return;
+
+    if (!user) {
+      navigate('/login', { state: { from: { pathname: `/course/${course.id}` } } });
+      return;
+    }
+
+    if (!inscripcionService.estaInscrito(user.id, course.id)) {
+      inscripcionService.inscribir(user.id, course.id);
+    }
+
+    navigate(getDashboardPath(user.role));
+  };
+
+  const handleToggleSave = () => {
+    if (course) {
+      toggleSaveCourse(course.id);
+    }
+  };
+
+  if (!course) {
+    return (
+      <Container maxWidth="lg" sx={{ py: 8 }}>
+        <Typography variant="h6">Curso no encontrado</Typography>
+      </Container>
+    );
+  }
+
+  const objetivos = contenido
+    ? contenido.objetivos.map((objetivo) => objetivo.descripcion)
+    : course.learningObjectives || [];
+
+  const seccionesCurso = contenido
+    ? contenido.secciones.map((seccion) => ({
+        id: seccion.id,
+        titulo: seccion.titulo,
+        leccionesCount: seccion.lecciones.length,
+        duracion: seccion.duracion,
+      }))
+    : (course.sections || []).map((seccion) => ({
+        id: seccion.id,
+        titulo: seccion.title,
+        leccionesCount: seccion.lessonsCount,
+        duracion: seccion.duration,
+      }));
+
+  return (
+    <Box>
+      <Box sx={{ backgroundColor: '#0D0D0D', color: 'white', py: 6, borderBottom: '2px solid #00E5FF' }}>
+        <Container maxWidth="lg">
+          <Box sx={{ display: 'flex', gap: 4, flexDirection: { xs: 'column', md: 'row' } }}>
+            <Box sx={{ flex: 2 }}>
+              <Typography variant="caption" sx={{ color: '#00E5FF', mb: 1 }}>
+                Curso de {course.category}
+              </Typography>
+              <Typography variant="h4" sx={{ fontWeight: 'bold', mb: 2 }}>
+                {course.title}
+              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
+                <IconButton onClick={handleToggleSave} sx={{ p: 0.5 }}>
+                  {saved ? <Star sx={{ color: '#FFD166', fontSize: 28 }} /> : <StarBorder sx={{ color: '#64748b', fontSize: 28 }} />}
+                </IconButton>
+                <Typography variant="body2" color="text.secondary">
+                  {saved ? 'Guardado' : 'Guardar curso'}
+                </Typography>
+              </Box>
+              <Typography variant="body1" sx={{ mb: 2 }}>
+                {course.description}
+              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                  <Star sx={{ fontSize: 20, color: '#f59e0b' }} />
+                  <Typography sx={{ ml: 0.5, fontWeight: 'bold' }}>
+                    {course.rating.toFixed(1)}
+                  </Typography>
+                </Box>
+                <Typography variant="body2">
+                  ({course.reviewsCount.toLocaleString()} calificaciones)
+                </Typography>
+                <Typography variant="body2">{course.studentsCount.toLocaleString()} estudiantes</Typography>
+              </Box>
+              <Typography variant="body2">Creado por {course.instructor}</Typography>
+              <Typography variant="body2">
+                Última actualización: {course.lastUpdated}
+              </Typography>
+              <Typography variant="body2">Idioma: {course.language}</Typography>
+            </Box>
+            <Box sx={{ flex: 1 }}>
+              <Card sx={{ position: 'sticky', top: 20 }}>
+                <Box
+                  component="img"
+                  src={course.thumbnail}
+                  alt={course.title}
+                  sx={{ width: '100%', height: 200, objectFit: 'cover' }}
+                />
+                <CardContent>
+                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 2, mb: 2 }}>
+                    <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
+                      ${course.price}
+                    </Typography>
+                    <Typography variant="body1" sx={{ textDecoration: 'line-through', color: 'text.secondary' }}>
+                      ${(course.price * 1.5).toFixed(2)}
+                    </Typography>
+                  </Box>
+                  {estaInscrito && inscripcion ? (
+                    <Box sx={{ mb: 2 }}>
+                      <Alert severity="success" icon={<CheckCircle />} sx={{ mb: 2 }}>
+                        Ya estás inscrito en este curso
+                      </Alert>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                        <Typography variant="body2">Tu progreso</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
+                          {inscripcion.progreso}%
+                        </Typography>
+                      </Box>
+                      <LinearProgress
+                        variant="determinate"
+                        value={inscripcion.progreso}
+                        sx={{ height: 8, borderRadius: 4, mb: 2 }}
+                      />
+                      <Button
+                        variant="contained"
+                        fullWidth
+                        size="large"
+                        sx={{ backgroundColor: '#1e3a8a', py: 1.5 }}
+                        onClick={() => navigate(getDashboardPath(user?.role))}
+                      >
+                        Ir a mis cursos
+                      </Button>
+                    </Box>
+                  ) : (
+                    <>
+                      <Button
+                        variant="contained"
+                        fullWidth
+                        size="large"
+                        sx={{ backgroundColor: '#1e3a8a', mb: 2, py: 1.5 }}
+                        onClick={handleEnroll}
+                      >
+                        Inscribirme ahora
+                      </Button>
+                      <Button variant="outlined" fullWidth size="large" sx={{ mb: 2 }} onClick={handleAddToCart}>
+                        Añadir al carrito
+                      </Button>
+                    </>
+                  )}
+                  <Typography variant="body2" sx={{ textAlign: 'center', color: 'text.secondary' }}>
+                    Garantía de devolución de 30 días
+                  </Typography>
+                </CardContent>
+              </Card>
+            </Box>
+          </Box>
+        </Container>
+      </Box>
+
+      <Container maxWidth="lg" sx={{ py: 6 }}>
+        <Box sx={{ display: 'flex', gap: 4, flexDirection: { xs: 'column', md: 'row' } }}>
+          <Box sx={{ flex: 2 }}>
+            <Typography variant="h5" sx={{ fontWeight: 'bold', mb: 3 }}>
+              Lo que aprenderás
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 2, mb: 6, flexDirection: { xs: 'column', md: 'row' } }}>
+              <Box sx={{ flex: 1 }}>
+                <List dense>
+                  {objetivos.slice(0, 4).map((objective, index) => (
+                    <ListItem key={index}>
+                      <ListItemText primary={objective} />
+                    </ListItem>
+                  ))}
+                </List>
+              </Box>
+              <Box sx={{ flex: 1 }}>
+                <List dense>
+                  {objetivos.slice(4).map((objective, index) => (
+                    <ListItem key={index + 4}>
+                      <ListItemText primary={objective} />
+                    </ListItem>
+                  ))}
+                </List>
+              </Box>
+            </Box>
+
+            <Typography variant="h5" sx={{ fontWeight: 'bold', mb: 3 }}>
+              Contenido del curso
+            </Typography>
+            <Card sx={{ mb: 6 }}>
+              <CardContent>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+                  <Typography variant="body1" sx={{ fontWeight: 'bold' }}>
+                    {course.lecturesCount} clases
+                  </Typography>
+                  <Typography variant="body1" sx={{ fontWeight: 'bold' }}>
+                    {course.duration}
+                  </Typography>
+                </Box>
+                <Divider />
+                {seccionesCurso.map((section) => (
+                  <Box key={section.id}>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        py: 2,
+                        cursor: 'pointer',
+                        '&:hover': { backgroundColor: '#f5f5f5' },
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                        <PlayCircle />
+                        <Typography variant="body1">
+                          {section.titulo}
+                        </Typography>
+                      </Box>
+                      <Typography variant="body2" color="text.secondary">
+                        {section.leccionesCount} lecciones • {section.duracion}
+                      </Typography>
+                    </Box>
+                    <Divider />
+                  </Box>
+                ))}
+              </CardContent>
+            </Card>
+
+            <Typography variant="h5" sx={{ fontWeight: 'bold', mb: 3 }}>
+              Descripción
+            </Typography>
+            <Typography variant="body1" sx={{ mb: 2 }}>
+              {course.description}
+            </Typography>
+            <Typography variant="body1" sx={{ mb: 2 }}>
+              {course.fullDescription}
+            </Typography>
+          </Box>
+
+          <Box sx={{ flex: 1 }}>
+            <Card sx={{ mb: 3 }}>
+              <CardContent>
+                <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 2 }}>
+                  Instructor
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
+                  <Box
+                    sx={{
+                      width: 50,
+                      height: 50,
+                      borderRadius: '50%',
+                      backgroundColor: '#1e3a8a',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'white',
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    {course.instructor.charAt(0)}
+                  </Box>
+                  <Typography variant="body1" sx={{ fontWeight: 'bold' }}>
+                    {course.instructor}
+                  </Typography>
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Experto en desarrollo con más de 10 años de experiencia. Ha enseñado a miles de
+                  estudiantes en todo el mundo.
+                </Typography>
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  <Chip icon={<Star />} label={`4.8 Rating`} size="small" />
+                  <Chip icon={<School />} label="12,345 Estudiantes" size="small" />
+                  <Chip icon={<PlayCircle />} label="8 Cursos" size="small" />
+                </Box>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 2 }}>
+                  Este curso incluye
+                </Typography>
+                <List dense>
+                  <ListItem>
+                    <AccessTime sx={{ mr: 2, color: '#1e3a8a' }} />
+                    <ListItemText primary={`${course.duration} de video on-demand`} />
+                  </ListItem>
+                  <ListItem>
+                    <School sx={{ mr: 2, color: '#1e3a8a' }} />
+                    <ListItemText primary={`${course.lecturesCount} recursos descargables`} />
+                  </ListItem>
+                  <ListItem>
+                    <AccessTime sx={{ mr: 2, color: '#1e3a8a' }} />
+                    <ListItemText primary="Acceso en móvil y TV" />
+                  </ListItem>
+                  <ListItem>
+                    <Update sx={{ mr: 2, color: '#1e3a8a' }} />
+                    <ListItemText primary="Acceso de por vida" />
+                  </ListItem>
+                  <ListItem>
+                    <School sx={{ mr: 2, color: '#1e3a8a' }} />
+                    <ListItemText primary="Certificado de finalización" />
+                  </ListItem>
+                </List>
+              </CardContent>
+            </Card>
+          </Box>
+        </Box>
+      </Container>
+    </Box>
+  );
+};
+
+export default CourseDetail;

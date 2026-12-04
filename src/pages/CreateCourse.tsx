@@ -1,0 +1,560 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Container,
+  Box,
+  Typography,
+  Paper,
+  TextField,
+  Button,
+  Select,
+  MenuItem,
+  FormControl,
+  InputLabel,
+  IconButton,
+  Alert,
+  Card,
+  CardContent,
+  Radio,
+  RadioGroup,
+  FormControlLabel,
+} from '@mui/material';
+import { Add, Delete, ArrowBack, Image, FolderOpen } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { courseService } from '../services/courseService';
+import { resourceService } from '../services/resourceService';
+import { courseContentService } from '../services/courseContentService';
+import { Course, CourseSection } from '../types/course';
+import { Resource } from '../types/resource';
+import { useAuth } from '../context/AuthContext';
+
+const CreateCourse: React.FC = () => {
+  const navigate = useNavigate();
+  const { user, isInstructor, isSuperAdmin } = useAuth();
+  const [error, setError] = useState('');
+
+  const getBackPath = () => {
+    if (isInstructor) return '/admin/instructor';
+    if (isSuperAdmin) return '/admin/super';
+    return '/admin';
+  };
+
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    instructor: isInstructor ? `${user?.firstName} ${user?.lastName}` : '',
+    thumbnail: '',
+    price: '',
+    duration: '',
+    lecturesCount: '',
+    category: '',
+    level: 'Beginner' as 'Beginner' | 'Intermediate' | 'Advanced',
+    language: 'Español',
+    lastUpdated: new Date().toLocaleDateString('es-ES', { month: '2-digit', year: 'numeric' }),
+    bestseller: false,
+    fullDescription: '',
+  });
+
+  const [learningObjectives, setLearningObjectives] = useState<string[]>(['']);
+  const [sections, setSections] = useState<CourseSection[]>([
+    { id: '1', title: '', lessonsCount: 0, duration: '' },
+  ]);
+
+  const [useExistingThumbnail, setUseExistingThumbnail] = useState(false);
+  const [selectedThumbnailId, setSelectedThumbnailId] = useState('');
+  const [imageResources, setImageResources] = useState<Resource[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    resourceService
+      .getResourcesByType('image')
+      .then((resources) => {
+        if (!cancelled) setImageResources(resources);
+      })
+      .catch(() => {
+        if (!cancelled) setImageResources([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const categories = [
+    'Desarrollo Web',
+    'Data Science',
+    'Diseño',
+    'DevOps',
+    'Herramientas',
+    'Marketing',
+    'Negocios',
+    'Fotografía',
+    'Música',
+  ];
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleObjectiveChange = (index: number, value: string) => {
+    const newObjectives = [...learningObjectives];
+    newObjectives[index] = value;
+    setLearningObjectives(newObjectives);
+  };
+
+  const addObjective = () => {
+    setLearningObjectives([...learningObjectives, '']);
+  };
+
+  const removeObjective = (index: number) => {
+    if (learningObjectives.length > 1) {
+      setLearningObjectives(learningObjectives.filter((_, i) => i !== index));
+    }
+  };
+
+  const handleSectionChange = (index: number, field: keyof CourseSection, value: string | number) => {
+    const newSections = [...sections];
+    newSections[index] = { ...newSections[index], [field]: value };
+    setSections(newSections);
+  };
+
+  const addSection = () => {
+    setSections([
+      ...sections,
+      { id: Date.now().toString(), title: '', lessonsCount: 0, duration: '' },
+    ]);
+  };
+
+  const removeSection = (index: number) => {
+    if (sections.length > 1) {
+      setSections(sections.filter((_, i) => i !== index));
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    // Validaciones
+    if (!formData.title || !formData.description || !formData.instructor) {
+      setError('Por favor, completa los campos obligatorios');
+      return;
+    }
+
+    if (!formData.price || isNaN(parseFloat(formData.price))) {
+      setError('Por favor, ingresa un precio válido');
+      return;
+    }
+
+    const validObjectives = learningObjectives.filter((obj) => obj.trim() !== '');
+    if (validObjectives.length === 0) {
+      setError('Por favor, agrega al menos un objetivo de aprendizaje');
+      return;
+    }
+
+    const validSections = sections.filter((sec) => sec.title.trim() !== '');
+    if (validSections.length === 0) {
+      setError('Por favor, agrega al menos una sección al curso');
+      return;
+    }
+
+    const newCourse: Omit<Course, 'id'> = {
+      ...formData,
+      price: parseFloat(formData.price),
+      lecturesCount: parseInt(formData.lecturesCount) || 0,
+      rating: 0,
+      reviewsCount: 0,
+      studentsCount: 0,
+      learningObjectives: validObjectives,
+      sections: validSections,
+    };
+
+    const createdCourse = courseService.createCourse(newCourse);
+
+    try {
+      // Persiste objetivos y secciones en las tablas normalizadas.
+      await courseContentService.crearContenidoInicial(
+        createdCourse.id,
+        validObjectives,
+        validSections.map((section, index) => ({
+          titulo: section.title,
+          duracion: section.duration,
+          orden: index,
+        })),
+      );
+      navigate(getBackPath());
+    } catch (contentError) {
+      setError(
+        contentError instanceof Error
+          ? `El curso se creó, pero no se pudo guardar su contenido: ${contentError.message}`
+          : 'El curso se creó, pero no se pudo guardar su contenido.',
+      );
+    }
+  };
+
+  return (
+    <Container maxWidth="lg" sx={{ py: 6 }}>
+      <Button
+        startIcon={<ArrowBack />}
+        onClick={() => navigate(getBackPath())}
+        sx={{ mb: 3 }}
+      >
+        Volver al Panel
+      </Button>
+
+      <Typography variant="h4" sx={{ fontWeight: 'bold', mb: 4 }}>
+        Crear Nuevo Curso
+      </Typography>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          {error}
+        </Alert>
+      )}
+
+      <form onSubmit={handleSubmit}>
+        <Paper elevation={2} sx={{ p: 4, mb: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
+            Información Básica
+          </Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <TextField
+              fullWidth
+              label="Título del curso *"
+              name="title"
+              value={formData.title}
+              onChange={handleChange}
+              required
+              helperText="Ej: Desarrollo Web Completo 2024: De Cero a Experto"
+            />
+            <TextField
+              fullWidth
+              label="Descripción corta *"
+              name="description"
+              value={formData.description}
+              onChange={handleChange}
+              multiline
+              rows={2}
+              required
+              helperText="Descripción breve que aparece en la tarjeta del curso"
+            />
+            <Box sx={{ display: 'flex', gap: 3, flexDirection: { xs: 'column', md: 'row' } }}>
+              <TextField
+                fullWidth
+                label="Instructor *"
+                name="instructor"
+                value={formData.instructor}
+                onChange={handleChange}
+                required
+              />
+              <FormControl fullWidth>
+                <InputLabel>Categoría *</InputLabel>
+                <Select
+                  name="category"
+                  value={formData.category}
+                  label="Categoría *"
+                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                  required
+                >
+                  {categories.map((cat) => (
+                    <MenuItem key={cat} value={cat}>
+                      {cat}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Box>
+            <Box sx={{ display: 'flex', gap: 3, flexDirection: { xs: 'column', md: 'row' } }}>
+              <FormControl fullWidth>
+                <InputLabel>Nivel *</InputLabel>
+                <Select
+                  name="level"
+                  value={formData.level}
+                  label="Nivel *"
+                  onChange={(e) => setFormData({ ...formData, level: e.target.value as any })}
+                >
+                  <MenuItem value="Beginner">Principiante</MenuItem>
+                  <MenuItem value="Intermediate">Intermedio</MenuItem>
+                  <MenuItem value="Advanced">Avanzado</MenuItem>
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                label="Idioma"
+                name="language"
+                value={formData.language}
+                onChange={handleChange}
+              />
+            </Box>
+
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="body2" sx={{ mb: 2, fontWeight: 500 }}>
+                Imagen de Portada:
+              </Typography>
+              <RadioGroup
+                value={useExistingThumbnail ? 'existing' : 'url'}
+                onChange={(e) => setUseExistingThumbnail(e.target.value === 'existing')}
+              >
+                <FormControlLabel
+                  value="existing"
+                  control={<Radio />}
+                  label={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <FolderOpen fontSize="small" />
+                      <span>Seleccionar de recursos subidos</span>
+                    </Box>
+                  }
+                />
+                <FormControlLabel
+                  value="url"
+                  control={<Radio />}
+                  label={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Image fontSize="small" />
+                      <span>Ingresar URL de imagen</span>
+                    </Box>
+                  }
+                />
+              </RadioGroup>
+            </Box>
+
+            {useExistingThumbnail ? (
+              <Box sx={{ mt: 2 }}>
+                <FormControl fullWidth>
+                  <InputLabel>Seleccionar Imagen</InputLabel>
+                  <Select
+                    value={selectedThumbnailId}
+                    label="Seleccionar Imagen"
+                    onChange={(e) => {
+                      const resource = imageResources.find(
+                        (item) => item.id === e.target.value,
+                      );
+                      setFormData({
+                        ...formData,
+                        thumbnail: resource?.url || '',
+                      });
+                      setSelectedThumbnailId(e.target.value);
+                    }}
+                  >
+                    {imageResources.map((resource) => (
+                      <MenuItem key={resource.id} value={resource.id}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Image fontSize="small" />
+                          <span>{resource.title}</span>
+                          <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                            ({resource.fileSize})
+                          </Typography>
+                        </Box>
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                {imageResources.length === 0 && (
+                  <Box sx={{ mt: 2 }}>
+                    <Alert severity="info" sx={{ mb: 2 }}>
+                      No hay imágenes subidas
+                    </Alert>
+                    <Button
+                      variant="outlined"
+                      startIcon={<FolderOpen />}
+                      onClick={() => navigate('/admin/resources')}
+                      fullWidth
+                    >
+                      Ir a Gestión de Recursos
+                    </Button>
+                  </Box>
+                )}
+              </Box>
+            ) : (
+              <TextField
+                fullWidth
+                label="URL del thumbnail"
+                name="thumbnail"
+                value={formData.thumbnail}
+                onChange={handleChange}
+                sx={{ mt: 2 }}
+                placeholder="https://ejemplo.com/imagen-curso.jpg"
+                helperText="URL de la imagen de portada del curso"
+              />
+            )}
+
+            {formData.thumbnail && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="body2" sx={{ mb: 1, fontWeight: 500 }}>
+                  Vista previa:
+                </Typography>
+                <Box
+                  component="img"
+                  src={formData.thumbnail}
+                  alt="Vista previa"
+                  sx={{
+                    width: '100%',
+                    maxWidth: 400,
+                    height: 225,
+                    objectFit: 'cover',
+                    borderRadius: 1,
+                    border: '1px solid #e2e8f0',
+                  }}
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              </Box>
+            )}
+          </Box>
+        </Paper>
+
+        <Paper elevation={2} sx={{ p: 4, mb: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
+            Detalles del Curso
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 3, flexDirection: { xs: 'column', md: 'row' } }}>
+            <TextField
+              fullWidth
+              label="Precio ($) *"
+              name="price"
+              type="number"
+              value={formData.price}
+              onChange={handleChange}
+              required
+              slotProps={{ htmlInput: { step: '0.01', min: '0' } }}
+            />
+            <TextField
+              fullWidth
+              label="Duración total *"
+              name="duration"
+              value={formData.duration}
+              onChange={handleChange}
+              required
+              helperText="Ej: 42h total"
+            />
+            <TextField
+              fullWidth
+              label="Número de lecciones *"
+              name="lecturesCount"
+              type="number"
+              value={formData.lecturesCount}
+              onChange={handleChange}
+              required
+              slotProps={{ htmlInput: { min: '0' } }}
+            />
+          </Box>
+        </Paper>
+
+        <Paper elevation={2} sx={{ p: 4, mb: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
+            Lo que aprenderán los estudiantes
+          </Typography>
+          {learningObjectives.map((objective, index) => (
+            <Box key={index} sx={{ display: 'flex', gap: 2, mb: 2 }}>
+              <TextField
+                fullWidth
+                label={`Objetivo ${index + 1}`}
+                value={objective}
+                onChange={(e) => handleObjectiveChange(index, e.target.value)}
+                placeholder="Ej: Desarrollar aplicaciones web modernas"
+              />
+              {learningObjectives.length > 1 && (
+                <IconButton onClick={() => removeObjective(index)} color="error">
+                  <Delete />
+                </IconButton>
+              )}
+            </Box>
+          ))}
+          <Button
+            startIcon={<Add />}
+            onClick={addObjective}
+            variant="outlined"
+            sx={{ mt: 2 }}
+          >
+            Agregar Objetivo
+          </Button>
+        </Paper>
+
+        <Paper elevation={2} sx={{ p: 4, mb: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
+            Contenido del Curso
+          </Typography>
+          {sections.map((section, index) => (
+            <Card key={section.id} sx={{ mb: 2 }}>
+              <CardContent>
+                <Box sx={{ display: 'flex', gap: 2, flexDirection: { xs: 'column', md: 'row' }, alignItems: 'center' }}>
+                  <TextField
+                    fullWidth
+                    label={`Sección ${index + 1}`}
+                    value={section.title}
+                    onChange={(e) => handleSectionChange(index, 'title', e.target.value)}
+                    placeholder="Ej: Introducción y fundamentos"
+                  />
+                  <TextField
+                    fullWidth
+                    label="Lecciones"
+                    type="number"
+                    value={section.lessonsCount}
+                    onChange={(e) => handleSectionChange(index, 'lessonsCount', parseInt(e.target.value) || 0)}
+                    slotProps={{ htmlInput: { min: '0' } }}
+                  />
+                  <TextField
+                    fullWidth
+                    label="Duración"
+                    value={section.duration}
+                    onChange={(e) => handleSectionChange(index, 'duration', e.target.value)}
+                    placeholder="Ej: 45min"
+                  />
+                  {sections.length > 1 && (
+                    <IconButton onClick={() => removeSection(index)} color="error">
+                      <Delete />
+                    </IconButton>
+                  )}
+                </Box>
+              </CardContent>
+            </Card>
+          ))}
+          <Button
+            startIcon={<Add />}
+            onClick={addSection}
+            variant="outlined"
+            sx={{ mt: 2 }}
+          >
+            Agregar Sección
+          </Button>
+        </Paper>
+
+        <Paper elevation={2} sx={{ p: 4, mb: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
+            Descripción Completa
+          </Typography>
+          <TextField
+            fullWidth
+            label="Descripción detallada del curso"
+            name="fullDescription"
+            value={formData.fullDescription}
+            onChange={handleChange}
+            multiline
+            rows={6}
+            helperText="Descripción extensa que aparece en la página de detalle del curso"
+          />
+        </Paper>
+
+        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
+          <Button
+            variant="outlined"
+            onClick={() => navigate('/admin')}
+            size="large"
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            size="large"
+            sx={{ py: 1.5, px: 4 }}
+          >
+            Crear Curso
+          </Button>
+        </Box>
+      </form>
+    </Container>
+  );
+};
+
+export default CreateCourse;

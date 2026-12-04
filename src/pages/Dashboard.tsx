@@ -1,0 +1,652 @@
+import React from 'react';
+import {
+  Container,
+  Box,
+  Typography,
+  Card,
+  CardContent,
+  Avatar,
+  Button,
+  Chip,
+  LinearProgress,
+  Tab,
+  Tabs,
+  Paper,
+  List,
+  ListItem,
+  ListItemText,
+  ListItemIcon,
+  Divider,
+  IconButton,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  TextField,
+} from '@mui/material';
+import { Person, School, Star, TrendingUp, Logout, Download, CheckCircle, KeyboardArrowDown, KeyboardArrowUp, Edit, PlayCircle } from '@mui/icons-material';
+import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
+import { useNavigate } from 'react-router-dom';
+import CourseCard from '../components/CourseCard';
+import { courseService } from '../services/courseService';
+import { courseContentService } from '../services/courseContentService';
+import { inscripcionService } from '../services/inscripcionService';
+import { generateCertificatePdf } from '../services/certificateService';
+import { Course } from '../types/course';
+import { CursoContenido } from '../types/cursoContenido';
+import { Inscripcion } from '../types/inscripcion';
+import { CertificateRecord } from '../types/certificate';
+
+interface TabPanelProps {
+  children?: React.ReactNode;
+  index: number;
+  value: number;
+}
+
+function TabPanel(props: TabPanelProps) {
+  const { children, value, index, ...other } = props;
+  return (
+    <div role="tabpanel" hidden={value !== index} {...other}>
+      {value === index && <Box sx={{ py: 3 }}>{children}</Box>}
+    </div>
+  );
+}
+
+const Dashboard: React.FC = () => {
+  const { user, logout } = useAuth();
+  const { savedCourses } = useCart();
+  const navigate = useNavigate();
+  const [tabValue, setTabValue] = React.useState(0);
+  const [expandedCourse, setExpandedCourse] = React.useState<string | null>(null);
+  const [courseContents, setCourseContents] = React.useState<Record<string, CursoContenido>>({});
+  const [avatarDialog, setAvatarDialog] = React.useState(false);
+  const [selectedAvatar, setSelectedAvatar] = React.useState(user?.avatar || '');
+  const [certDialog, setCertDialog] = React.useState(false);
+  const [certCourse, setCertCourse] = React.useState<{
+    id: string;
+    title: string;
+    enrollmentId: string;
+    duration: string;
+    facilitator: string;
+    thematicContent: string[];
+  } | null>(null);
+  const [certFullName, setCertFullName] = React.useState('');
+  const [certNameError, setCertNameError] = React.useState('');
+  const [certResult, setCertResult] = React.useState<CertificateRecord | null>(null);
+
+  const handleLogout = () => {
+    logout();
+    navigate('/');
+  };
+
+  const userEnrollments = user ? inscripcionService.getByUsuario(user.id) : [];
+  const enrolledCourses = userEnrollments.reduce<Array<{ enrollment: Inscripcion; course: Course }>>(
+    (items, enrollment) => {
+      const course = courseService.getCourseById(enrollment.cursoId);
+      if (course) items.push({ enrollment, course });
+      return items;
+    },
+    [],
+  );
+  const inProgressCourses = enrolledCourses.filter(
+    ({ enrollment }) => enrollment.estado === 'activa',
+  );
+  const completedCourses = enrolledCourses.filter(
+    ({ enrollment }) => enrollment.estado === 'completada',
+  );
+  const averageProgress =
+    enrolledCourses.length > 0
+      ? Math.round(
+          enrolledCourses.reduce((sum, item) => sum + item.enrollment.progreso, 0) /
+            enrolledCourses.length,
+        )
+      : 0;
+  const averageRating =
+    enrolledCourses.length > 0
+      ? enrolledCourses.reduce((sum, item) => sum + item.course.rating, 0) /
+        enrolledCourses.length
+      : 0;
+  const userSavedCourses = courseService
+    .getAllCourses()
+    .filter((course) => savedCourses.includes(course.id));
+
+  const avatarOptions = [
+    'https://images.unsplash.com/photo-1518791841217-8f162f221734?w=150&h=150&fit=crop',
+    'https://images.unsplash.com/photo-157415863266-57b8c7739499?w=150&h=150&fit=crop',
+    'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=150&h=150&fit=crop',
+    'https://images.unsplash.com/photo-1534361960057-19889db9621e?w=150&h=150&fit=crop',
+    'https://images.unsplash.com/photo-1507146426996-ef05306b995a?w=150&h=150&fit=crop',
+  ];
+
+  const handleAvatarChange = (avatarUrl: string) => {
+    setSelectedAvatar(avatarUrl);
+    setAvatarDialog(false);
+    // Aquí podrías actualizar el avatar en el contexto o localStorage
+  };
+
+  const handleDownloadCertificate = (enrollment: Inscripcion, course: Course) => {
+    setCertCourse({
+      id: course.id,
+      title: course.title,
+      enrollmentId: enrollment.id,
+      duration: course.duration,
+      facilitator: course.instructor,
+      thematicContent: (course.sections || []).map((section) => section.title),
+    });
+    setCertFullName('');
+    setCertNameError('');
+    setCertDialog(true);
+  };
+
+  const validateFullName = (name: string): string => {
+    const trimmed = name.trim();
+    if (!trimmed) return 'Ingresa el nombre completo del alumno.';
+    if (!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' ]+$/.test(trimmed))
+      return 'El nombre solo puede contener letras, espacios y apóstrofes.';
+    const words = trimmed.split(/\s+/);
+    if (words.length < 2) return 'Ingresa nombre y apellido (mínimo dos palabras).';
+    if (words.some((w) => w.length < 2)) return 'Cada palabra debe tener al menos 2 letras.';
+    return '';
+  };
+
+  const handleCertNameChange = (value: string) => {
+    setCertFullName(value);
+    if (certNameError) setCertNameError(validateFullName(value));
+  };
+
+  const handleCertConfirm = () => {
+    const error = validateFullName(certFullName);
+    if (error) {
+      setCertNameError(error);
+      return;
+    }
+
+    const fullName = certFullName.trim().replace(/\s+/g, ' ');
+
+    // Genera y descarga la constancia en PDF (A4 horizontal) y guarda
+    // el registro verificable con su folio para la consulta pública.
+    const certificate = generateCertificatePdf({
+      fullName,
+      courseTitle: certCourse?.title || '',
+      courseId: certCourse?.id || '',
+      studentEmail: user?.email,
+      duration: certCourse?.duration,
+      modality: 'En línea',
+      facilitator: certCourse?.facilitator,
+      thematicContent: certCourse?.thematicContent,
+      inscripcionId: certCourse?.enrollmentId,
+      usuarioId: user?.id,
+    });
+
+    setCertDialog(false);
+    setCertResult(certificate);
+  };
+
+  const toggleCourseExpansion = (courseId: string) => {
+    const willExpand = expandedCourse !== courseId;
+    setExpandedCourse(willExpand ? courseId : null);
+
+    if (willExpand && !courseContents[courseId]) {
+      courseContentService
+        .getContenidoCurso(courseId)
+        .then((data) =>
+          setCourseContents((prev) => ({ ...prev, [courseId]: data })),
+        )
+        .catch(() => {
+          // Si falla, se mantiene el contenido básico del curso.
+        });
+    }
+  };
+
+  const getSeccionesCurso = (course: Course) => {
+    const content = courseContents[course.id];
+
+    if (content) {
+      return content.secciones.map((seccion) => ({
+        id: seccion.id,
+        titulo: seccion.titulo,
+        duracion: seccion.duracion,
+        lecciones: seccion.lecciones.map((leccion) => ({
+          id: leccion.id,
+          titulo: leccion.titulo,
+          duracion: leccion.contenido[0]?.duracion,
+        })),
+      }));
+    }
+
+    return (course.sections || []).map((seccion) => ({
+      id: seccion.id,
+      titulo: seccion.title,
+      duracion: seccion.duration,
+      lecciones: Array.from({ length: seccion.lessonsCount }).map((_, index) => ({
+        id: `${seccion.id}-${index}`,
+        titulo: `${seccion.title} - Tema ${index + 1}`,
+        duracion: seccion.duration,
+      })),
+    }));
+  };
+
+  return (
+    <Container maxWidth="lg" sx={{ py: 6 }}>
+      {/* Header del perfil */}
+      <Paper elevation={2} sx={{ p: 4, mb: 4, backgroundColor: '#1A1A1A', border: '1px solid #333' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 4, flexDirection: { xs: 'column', md: 'row' } }}>
+          <Box sx={{ position: 'relative' }}>
+            <Avatar
+              src={selectedAvatar}
+              sx={{ width: 100, height: 100, bgcolor: '#00FF00', border: '2px solid #00FF00' }}
+            >
+              {user?.firstName.charAt(0)}{user?.lastName.charAt(0)}
+            </Avatar>
+            <IconButton
+              onClick={() => setAvatarDialog(true)}
+              sx={{
+                position: 'absolute',
+                bottom: -5,
+                right: -5,
+                backgroundColor: '#00FF00',
+                color: '#000000',
+                '&:hover': { backgroundColor: '#00CC00' },
+              }}
+            >
+              <Edit fontSize="small" />
+            </IconButton>
+          </Box>
+          <Box sx={{ flex: 1, textAlign: { xs: 'center', md: 'left' } }}>
+            <Typography variant="h4" sx={{ fontWeight: 'bold', mb: 1, color: '#FFFFFF' }}>
+              {user?.firstName} {user?.lastName}
+            </Typography>
+            <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
+              {user?.email}
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 2, justifyContent: { xs: 'center', md: 'flex-start' } }}>
+              <Chip icon={<School />} label={`${inProgressCourses.length} Cursos en progreso`} size="small" sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }} />
+              <Chip icon={<Star />} label={`${completedCourses.length} Cursos completados`} size="small" sx={{ backgroundColor: '#00E5FF', color: '#000000', fontWeight: 'bold' }} />
+            </Box>
+          </Box>
+          <Button
+            variant="outlined"
+            startIcon={<Logout />}
+            onClick={handleLogout}
+            sx={{ borderColor: '#00FF00', color: '#00FF00', '&:hover': { backgroundColor: '#00FF00', color: '#000000' } }}
+          >
+            Cerrar sesión
+          </Button>
+        </Box>
+      </Paper>
+
+      {/* Estadísticas */}
+      <Box sx={{ 
+        display: 'grid', 
+        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' },
+        gap: 3,
+        mb: 4 
+      }}>
+        <Card>
+          <CardContent>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <School sx={{ fontSize: 40, color: '#1e3a8a' }} />
+              <Box>
+                <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
+                  {enrolledCourses.length}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Cursos inscritos
+                </Typography>
+              </Box>
+            </Box>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <TrendingUp sx={{ fontSize: 40, color: '#1e3a8a' }} />
+              <Box>
+                <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
+                  {averageProgress}%
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Progreso promedio
+                </Typography>
+              </Box>
+            </Box>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Star sx={{ fontSize: 40, color: '#f59e0b' }} />
+              <Box>
+                <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
+                  {averageRating.toFixed(1)}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Calificación promedio
+                </Typography>
+              </Box>
+            </Box>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Person sx={{ fontSize: 40, color: '#1e3a8a' }} />
+              <Box>
+                <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
+                  24h
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Tiempo de aprendizaje
+                </Typography>
+              </Box>
+            </Box>
+          </CardContent>
+        </Card>
+      </Box>
+
+      {/* Tabs de cursos */}
+      <Paper>
+        <Tabs
+          value={tabValue}
+          onChange={(_, newValue) => setTabValue(newValue)}
+          sx={{ borderBottom: 1, borderColor: 'divider' }}
+        >
+          <Tab label="En progreso" />
+          <Tab label="Completados" />
+          <Tab label="Guardados" />
+        </Tabs>
+
+        <TabPanel value={tabValue} index={0}>
+          {inProgressCourses.length === 0 ? (
+            <Box sx={{ textAlign: 'center', py: 8 }}>
+              <PlayCircle sx={{ fontSize: 80, color: '#cbd5e1', mb: 3 }} />
+              <Typography variant="h6" sx={{ mb: 2 }}>
+                No tienes cursos en progreso
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                Inscríbete en un curso para comenzar a aprender
+              </Typography>
+              <Button variant="contained" onClick={() => navigate('/')}>
+                Explorar cursos
+              </Button>
+            </Box>
+          ) : (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr' }, gap: 3 }}>
+              {inProgressCourses.map(({ enrollment, course }) => (
+                <Card key={course.id} elevation={2} sx={{ backgroundColor: '#1A1A1A', border: '1px solid #333' }}>
+                  <CardContent>
+                    <Box sx={{ display: 'flex', gap: 3, mb: 3 }}>
+                      <Box
+                        component="img"
+                        src={course.thumbnail}
+                        alt={course.title}
+                        sx={{ width: 120, height: 80, objectFit: 'cover', borderRadius: 1 }}
+                      />
+                      <Box sx={{ flex: 1 }}>
+                        <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1, color: '#FFFFFF' }}>
+                          {course.title}
+                        </Typography>
+                        <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
+                          <Chip label="En progreso" size="small" sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }} />
+                        </Box>
+                      </Box>
+                      <IconButton onClick={() => toggleCourseExpansion(course.id)}>
+                        {expandedCourse === course.id ? <KeyboardArrowUp sx={{ color: '#00FF00' }} /> : <KeyboardArrowDown sx={{ color: '#00FF00' }} />}
+                      </IconButton>
+                    </Box>
+
+                    <Box sx={{ mb: 2 }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                        <Typography variant="body2" sx={{ color: '#B0B0B0' }}>Progreso</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 'bold', color: '#00FF00' }}>
+                          {enrollment.progreso}%
+                        </Typography>
+                      </Box>
+                      <LinearProgress
+                        variant="determinate"
+                        value={enrollment.progreso}
+                        sx={{ height: 8, borderRadius: 4, backgroundColor: '#333', '& .MuiLinearProgress-bar': { backgroundColor: '#00FF00' } }}
+                      />
+                    </Box>
+
+                    {expandedCourse === course.id && (
+                      <Box sx={{ mt: 3 }}>
+                        <Divider sx={{ mb: 3, borderColor: '#333' }} />
+                        <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 2, color: '#00FF00' }}>
+                          Contenido del Curso
+                        </Typography>
+                        <List>
+                          {getSeccionesCurso(course).map((section, sectionIndex, sections) => (
+                            <Box key={section.id}>
+                              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1, color: '#00E5FF' }}>
+                                Sección {sectionIndex + 1}: {section.titulo}
+                              </Typography>
+                              {section.lecciones.map((lesson, lessonIndex) => (
+                                <ListItem key={lesson.id} sx={{ pl: 4, py: 1 }}>
+                                  <ListItemIcon sx={{ minWidth: 32 }}>
+                                    <PlayCircle sx={{ color: '#00FF00', fontSize: 20 }} />
+                                  </ListItemIcon>
+                                  <ListItemText
+                                    primary={`Lección ${lessonIndex + 1}: ${lesson.titulo}`}
+                                    secondary={lesson.duracion || section.duracion}
+                                    sx={{ 
+                                      '& .MuiListItemText-primary': { color: '#FFFFFF' },
+                                      '& .MuiListItemText-secondary': { color: '#B0B0B0' }
+                                    }}
+                                  />
+                                </ListItem>
+                              ))}
+                              {sectionIndex < sections.length - 1 && <Divider sx={{ my: 2, borderColor: '#333' }} />}
+                            </Box>
+                          ))}
+                        </List>
+                      </Box>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </Box>
+          )}
+        </TabPanel>
+
+        <TabPanel value={tabValue} index={1}>
+          {completedCourses.length === 0 ? (
+            <Box sx={{ textAlign: 'center', py: 8 }}>
+              <CheckCircle sx={{ fontSize: 80, color: '#cbd5e1', mb: 3 }} />
+              <Typography variant="h6" sx={{ mb: 2 }}>
+                Aún no has completado ningún curso
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Cuando termines un curso podrás descargar tu constancia aquí
+              </Typography>
+            </Box>
+          ) : (
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr' }, gap: 3 }}>
+            {completedCourses.map(({ course, enrollment }) => (
+              <Card key={course.id} elevation={2}>
+                <CardContent>
+                  <Box sx={{ display: 'flex', gap: 3, mb: 3 }}>
+                    <Box
+                      component="img"
+                      src={course.thumbnail}
+                      alt={course.title}
+                      sx={{ width: 120, height: 80, objectFit: 'cover', borderRadius: 1 }}
+                    />
+                    <Box sx={{ flex: 1 }}>
+                      <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1 }}>
+                        {course.title}
+                      </Typography>
+                      <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
+                        <Chip label="Completado" color="success" size="small" icon={<CheckCircle />} />
+                        <Chip label="100%" size="small" />
+                      </Box>
+                      <Button
+                        variant="contained"
+                        startIcon={<Download />}
+                        onClick={() => handleDownloadCertificate(enrollment, course)}
+                        size="small"
+                      >
+                        Descargar Constancia
+                      </Button>
+                    </Box>
+                    <IconButton onClick={() => toggleCourseExpansion(course.id)}>
+                      {expandedCourse === course.id ? <KeyboardArrowUp /> : <KeyboardArrowDown />}
+                    </IconButton>
+                  </Box>
+
+                  {expandedCourse === course.id && (
+                    <Box sx={{ mt: 3 }}>
+                      <Divider sx={{ mb: 3 }} />
+                      <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 2 }}>
+                        Temas Completados
+                      </Typography>
+                      <List>
+                        {getSeccionesCurso(course).map((section, sectionIndex, sections) => (
+                          <Box key={section.id}>
+                            <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1, color: '#1e3a8a' }}>
+                              Sección {sectionIndex + 1}: {section.titulo}
+                            </Typography>
+                            {section.lecciones.map((lesson, lessonIndex) => (
+                              <ListItem key={lesson.id} sx={{ pl: 4 }}>
+                                <ListItemIcon sx={{ minWidth: 32 }}>
+                                  <CheckCircle sx={{ color: '#10b981', fontSize: 20 }} />
+                                </ListItemIcon>
+                                <ListItemText
+                                  primary={`Lección ${lessonIndex + 1}: ${lesson.titulo}`}
+                                  secondary="Completado"
+                                />
+                              </ListItem>
+                            ))}
+                            {sectionIndex < sections.length - 1 && <Divider sx={{ my: 2 }} />}
+                          </Box>
+                        ))}
+                      </List>
+                    </Box>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+          </Box>
+          )}
+        </TabPanel>
+
+        <TabPanel value={tabValue} index={2}>
+          {userSavedCourses.length === 0 ? (
+            <Box sx={{ textAlign: 'center', py: 8 }}>
+              <Star sx={{ fontSize: 80, color: '#cbd5e1', mb: 3 }} />
+              <Typography variant="h6" sx={{ mb: 2 }}>
+                No tienes cursos guardados
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Marca cursos con la estrella para guardarlos aquí
+              </Typography>
+            </Box>
+          ) : (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 3 }}>
+              {userSavedCourses.map((course) => (
+                <CourseCard course={course} key={course.id} />
+              ))}
+            </Box>
+          )}
+        </TabPanel>
+      </Paper>
+
+      {/* Dialog para solicitar nombre completo y generar constancia */}
+      <Dialog open={certDialog} onClose={() => setCertDialog(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Descargar Constancia</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Curso: <strong>{certCourse?.title}</strong>
+          </Typography>
+          <TextField
+            autoFocus
+            fullWidth
+            label="Nombre completo"
+            placeholder="Ej. María Fernanda López García"
+            value={certFullName}
+            onChange={(e) => handleCertNameChange(e.target.value)}
+            error={!!certNameError}
+            helperText={certNameError || 'Escribe tu nombre y apellido como aparecerá en la constancia.'}
+            sx={{ mt: 1 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCertDialog(false)}>Cancelar</Button>
+          <Button variant="contained" onClick={handleCertConfirm} disabled={!certFullName.trim()}>
+            Generar Constancia
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Confirmación con el folio registrado para consulta pública */}
+      <Dialog open={!!certResult} onClose={() => setCertResult(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Constancia generada</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            La constancia se descargó correctamente y quedó registrada para su
+            verificación pública.
+          </Typography>
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 2,
+              backgroundColor: 'rgba(0, 255, 0, 0.08)',
+              border: '1px solid rgba(0, 255, 0, 0.3)',
+              textAlign: 'center',
+            }}
+          >
+            <Typography variant="caption" color="text.secondary">
+              Folio de verificación
+            </Typography>
+            <Typography variant="h6" sx={{ fontWeight: 800, color: '#00FF00', wordBreak: 'break-all' }}>
+              {certResult?.folio}
+            </Typography>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCertResult(null)}>Cerrar</Button>
+          <Button
+            variant="contained"
+            onClick={() => {
+              const folio = certResult?.folio;
+              setCertResult(null);
+              if (folio) navigate(`/verificar-certificado?folio=${encodeURIComponent(folio)}`);
+            }}
+          >
+            Consultar constancia
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog para cambiar avatar */}
+      <Dialog open={avatarDialog} onClose={() => setAvatarDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ color: '#FFFFFF', backgroundColor: '#1A1A1A' }}>Seleccionar Avatar</DialogTitle>
+        <DialogContent sx={{ backgroundColor: '#1A1A1A' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 2, mt: 2 }}>
+            {avatarOptions.map((avatar, index) => (
+              <Box
+                key={index}
+                onClick={() => handleAvatarChange(avatar)}
+                sx={{
+                  cursor: 'pointer',
+                  padding: 2,
+                  border: selectedAvatar === avatar ? '2px solid #00FF00' : '2px solid transparent',
+                  borderRadius: 2,
+                  '&:hover': { borderColor: '#00FF00' },
+                }}
+              >
+                <Avatar src={avatar} sx={{ width: 80, height: 80, margin: '0 auto' }} />
+              </Box>
+            ))}
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ backgroundColor: '#1A1A1A' }}>
+          <Button onClick={() => setAvatarDialog(false)} sx={{ color: '#FFFFFF' }}>Cancelar</Button>
+        </DialogActions>
+      </Dialog>
+    </Container>
+  );
+};
+
+export default Dashboard;

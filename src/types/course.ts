@@ -1,0 +1,38 @@
+export interface Course {
+  id: string;
+  title: string;
+  description: string;
+  instructor: string;
+  thumbnail: string;
+  price: number;
+  rating: number;
+  reviewsCount: number;
+  studentsCount: number;
+  duration: string;
+  lecturesCount: number;
+  category: string;
+  level: 'Beginner' | 'Intermediate' | 'Advanced';
+  language: string;
+  lastUpdated: string;
+  bestseller?: boolean;
+  learningObjectives: string[];
+  sections: CourseSection[];
+  fullDescription: string;
+}
+
+export interface CourseSection {
+  id: string;
+  title: string;
+  lessonsCount: number;
+  duration: string;
+}
+
+export interface Instructor {
+  id: string;
+  name: string;
+  avatar: string;
+  bio: string;
+  studentsCount: number;
+  coursesCount: number;
+  rating: number;
+}

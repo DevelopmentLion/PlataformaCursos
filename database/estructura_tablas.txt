@@ -1,0 +1,1263 @@
+================================================================================
+PLATAFORMA DE CURSOS · DOCUMENTACIÓN DE LA BASE DE DATOS
+Motor: SQLite 3
+Fuente: database/schema.sql + migraciones 001 a 015
+Total de tablas: 15
+================================================================================
+
+Este documento reúne los comentarios y la lógica de cada tabla, índice y
+trigger del esquema. Sirve como referencia para construir el backend y para
+saber cómo se relacionan los servicios del frontend con la base de datos.
+
+--------------------------------------------------------------------------------
+ÍNDICE
+--------------------------------------------------------------------------------
+ 0. Reglas generales del esquema
+ 1. usuarios
+ 2. alumnos
+ 3. instructores
+ 4. cursos
+ 5. inscripciones
+ 6. cursos_guardados
+ 7. objetivos_curso
+ 8. secciones
+ 9. lecciones
+10. contenido_lecciones
+11. recursos
+12. resenas
+13. progreso_lecciones
+14. pagos
+15. certificados
+16. Resumen de relaciones
+17. Resumen de triggers
+18. Orden de ejecución de migraciones
+19. Orden recomendado de DROP
+
+
+================================================================================
+0. REGLAS GENERALES DEL ESQUEMA
+================================================================================
+
+- SQLite NO aplica claves foráneas por defecto. Cada conexión debe ejecutar:
+      PRAGMA foreign_keys = ON;
+
+- Todos los IDs son INTEGER AUTOINCREMENT en SQLite. El frontend los maneja
+  como string y los convierte al enviar/recibir datos.
+
+- SQLite no soporta "ON UPDATE CURRENT_TIMESTAMP". Por eso cada tabla que tiene
+  fecha_actualizacion usa un trigger AFTER UPDATE.
+
+- Las fechas se guardan como TEXT con CURRENT_TIMESTAMP:
+      fecha_creacion, fecha_actualizacion, fecha_inscripcion, fecha_pago, etc.
+
+- El borrado lógico se representa con la columna eliminado_en:
+      NULL     = registro vigente
+      no NULL  = registro eliminado lógicamente
+
+- Los nombres de columnas y tablas están en snake_case para coincidir con el
+  contrato que envía el frontend al backend.
+
+- Las listas multivalor (idiomas, certificaciones) se guardan como JSON en
+  columnas TEXT. Ejemplo:
+      ["Español", "Inglés"]
+
+- Los estados y tipos se validan con restricciones CHECK, no con ENUM.
+
+
+================================================================================
+1. TABLA: usuarios
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Tabla base del sistema. Aquí vive la identidad y el acceso de TODOS los
+usuarios. Los datos propios de cada rol van en tablas de perfil:
+  - alumnos      -> perfil del estudiante
+  - instructores -> perfil académico/profesional del instructor
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+    Identificador único del usuario.
+
+email                  TEXT     NOT NULL COLLATE NOCASE
+    Correo electrónico. La collation NOCASE hace que la unicidad y las
+    búsquedas no distingan mayúsculas/minúsculas.
+
+password_hash          TEXT     NOT NULL
+    Hash bcrypt/argon2. Nunca se guarda la contraseña en texto plano.
+
+email_verificado       INTEGER  NOT NULL DEFAULT 0
+    CHECK (email_verificado IN (0, 1))
+    0 = no verificado, 1 = verificado.
+
+nombres                TEXT     NOT NULL
+apellidos              TEXT     NOT NULL
+telefono               TEXT
+avatar_url             TEXT
+
+rol                    TEXT     NOT NULL
+    CHECK (rol IN ('super_admin', 'instructor', 'student'))
+
+estado                 TEXT     NOT NULL DEFAULT 'activo'
+    CHECK (estado IN ('activo', 'inactivo', 'suspendido'))
+
+terminos_aceptados_en  TEXT
+ultimo_acceso          TEXT
+
+fecha_registro         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+ÍNDICES
+--------------------------------------------------------------------------------
+uq_usuarios_email
+    UNIQUE INDEX sobre (email)
+    Un correo solo puede pertenecer a un usuario.
+
+idx_usuarios_rol
+    INDEX sobre (rol)
+    Acelera filtros por rol (super_admin, instructor, student).
+
+idx_usuarios_estado
+    INDEX sobre (estado)
+    Acelera filtros por estado de cuenta.
+
+idx_usuarios_nombre
+    INDEX sobre (apellidos, nombres)
+    Acelera búsquedas y ordenamientos por nombre completo.
+
+idx_usuarios_fecha_registro
+    INDEX sobre (fecha_registro)
+    Acelera reportes y listados por fecha de alta.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_usuarios_fecha_actualizacion
+    Momento: AFTER UPDATE ON usuarios FOR EACH ROW
+    Lógica:
+        UPDATE usuarios
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+RELACIONES
+--------------------------------------------------------------------------------
+usuarios 1—1 alumnos
+usuarios 1—1 instructores
+usuarios 1—N cursos              (cursos.instructor_id)
+usuarios 1—N inscripciones       (inscripciones.usuario_id)
+usuarios 1—N cursos_guardados    (cursos_guardados.usuario_id)
+usuarios 1—N recursos            (recursos.subido_por)
+usuarios 1—N resenas             (resenas.usuario_id)
+usuarios 1—N pagos               (pagos.usuario_id)
+usuarios 1—N certificados        (certificados.usuario_id)
+
+
+================================================================================
+2. TABLA: alumnos
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Tabla de perfil del estudiante. La plataforma no guarda datos adicionales del
+alumno fuera de su cuenta en usuarios. Sus cursos, cursos guardados y progreso
+se manejan en tablas relacionales:
+  - inscripciones      -> enrolledCourses / completedCourses
+  - progreso_lecciones -> progress
+  - cursos_guardados   -> savedCourses
+
+COLUMNAS
+--------------------------------------------------------------------------------
+usuario_id             INTEGER  NOT NULL PRIMARY KEY
+    PK y FK hacia usuarios.id. Un usuario tiene como máximo un perfil de alumno.
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_alumnos_usuario
+    usuario_id -> usuarios(id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+    Al eliminar el usuario se elimina su perfil de alumno.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_alumnos_fecha_actualizacion
+    Momento: AFTER UPDATE ON alumnos FOR EACH ROW
+    Lógica:
+        UPDATE alumnos
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE usuario_id = OLD.usuario_id;
+
+
+================================================================================
+3. TABLA: instructores
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Complementa a usuarios con los datos académicos y profesionales que usa
+InstructorProfile.tsx. Los campos multivalor se guardan como JSON en TEXT:
+  idiomas         -> ["Español", "Inglés"]
+  certificaciones -> ["AWS", "Scrum Master"]
+
+COLUMNAS
+--------------------------------------------------------------------------------
+usuario_id             INTEGER  NOT NULL PRIMARY KEY
+    PK y FK hacia usuarios.id.
+
+titulo_academico       TEXT
+especializacion        TEXT
+institucion            TEXT
+grado                  TEXT
+experiencia            TEXT
+biografia              TEXT
+linkedin               TEXT
+sitio_web              TEXT
+telefono               TEXT
+ubicacion              TEXT
+idiomas                TEXT
+    Lista JSON de idiomas.
+certificaciones        TEXT
+    Lista JSON de certificaciones.
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_instructores_usuario
+    usuario_id -> usuarios(id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+    Al eliminar el usuario se elimina su perfil de instructor.
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_instructores_especializacion
+    INDEX sobre (especializacion)
+    Acelera búsquedas de instructores por especialidad.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_instructores_fecha_actualizacion
+    Momento: AFTER UPDATE ON instructores FOR EACH ROW
+    Lógica:
+        UPDATE instructores
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE usuario_id = OLD.usuario_id;
+
+
+================================================================================
+4. TABLA: cursos
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Información general del curso. Las secciones, lecciones y objetivos se
+normalizan en tablas propias.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+
+titulo                 TEXT     NOT NULL
+descripcion            TEXT     NOT NULL
+descripcion_larga      TEXT
+portada_url            TEXT
+
+instructor_id          INTEGER  NOT NULL
+    Usuario instructor responsable del curso.
+
+precio                 REAL     NOT NULL DEFAULT 0
+    CHECK (precio >= 0)
+
+nivel                  TEXT     NOT NULL DEFAULT 'Beginner'
+    CHECK (nivel IN ('Beginner', 'Intermediate', 'Advanced'))
+
+categoria              TEXT
+idioma                 TEXT     NOT NULL DEFAULT 'Español'
+duracion               TEXT
+
+bestseller             INTEGER  NOT NULL DEFAULT 0
+    CHECK (bestseller IN (0, 1))
+
+estado                 TEXT     NOT NULL DEFAULT 'publicado'
+    CHECK (estado IN ('borrador', 'publicado', 'archivado'))
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_cursos_instructor
+    instructor_id -> usuarios(id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE
+    Un instructor no se puede eliminar si todavía tiene cursos.
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_cursos_instructor
+    INDEX sobre (instructor_id)
+    Acelera listados de cursos por instructor.
+
+idx_cursos_estado
+    INDEX sobre (estado)
+    Acelera filtros por borrador/publicado/archivado.
+
+idx_cursos_categoria
+    INDEX sobre (categoria)
+    Acelera filtros por categoría.
+
+idx_cursos_fecha_creacion
+    INDEX sobre (fecha_creacion)
+    Acelera ordenamientos y reportes por fecha.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_cursos_fecha_actualizacion
+    Momento: AFTER UPDATE ON cursos FOR EACH ROW
+    Lógica:
+        UPDATE cursos
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+RELACIONES
+--------------------------------------------------------------------------------
+cursos 1—N inscripciones
+cursos 1—N cursos_guardados
+cursos 1—N objetivos_curso
+cursos 1—N secciones
+cursos 1—N recursos
+cursos 1—N resenas
+cursos 1—N pagos
+cursos 1—N certificados
+
+
+================================================================================
+5. TABLA: inscripciones
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Relación entre un alumno y un curso. Reemplaza los campos del frontend:
+  enrolledCourses  -> filas con estado 'activa'
+  completedCourses -> filas con estado 'completada'
+  progress         -> columna progreso (0 a 100)
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+
+usuario_id             INTEGER  NOT NULL
+curso_id               INTEGER  NOT NULL
+
+estado                 TEXT     NOT NULL DEFAULT 'activa'
+    CHECK (estado IN ('activa', 'completada', 'cancelada'))
+
+progreso               INTEGER  NOT NULL DEFAULT 0
+    CHECK (progreso BETWEEN 0 AND 100)
+    Se recalcula automáticamente desde progreso_lecciones.
+
+fecha_inscripcion      TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_completado       TEXT
+ultimo_acceso          TEXT
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+RESTRICCIÓN ÚNICA
+--------------------------------------------------------------------------------
+uq_inscripciones_usuario_curso
+    UNIQUE (usuario_id, curso_id)
+    Un alumno no puede inscribirse dos veces al mismo curso.
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_inscripciones_usuario
+    usuario_id -> usuarios(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_inscripciones_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_inscripciones_curso
+    INDEX sobre (curso_id)
+
+idx_inscripciones_estado
+    INDEX sobre (estado)
+
+idx_inscripciones_usuario_fecha
+    INDEX sobre (usuario_id, fecha_inscripcion)
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_inscripciones_fecha_actualizacion
+    Momento: AFTER UPDATE ON inscripciones FOR EACH ROW
+    Lógica:
+        UPDATE inscripciones
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+    Nota: además de este trigger, los triggers de progreso_lecciones
+    actualizan la columna progreso de esta tabla.
+
+
+================================================================================
+6. TABLA: cursos_guardados
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el arreglo savedCourses del frontend. Cada fila indica que un usuario
+guardó un curso en su lista personal.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+
+usuario_id             INTEGER  NOT NULL
+curso_id               INTEGER  NOT NULL
+
+fecha_guardado         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+RESTRICCIÓN ÚNICA
+--------------------------------------------------------------------------------
+uq_cursos_guardados_usuario_curso
+    UNIQUE (usuario_id, curso_id)
+    Un usuario no puede guardar dos veces el mismo curso.
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_cursos_guardados_usuario
+    usuario_id -> usuarios(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_cursos_guardados_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_cursos_guardados_usuario
+    INDEX sobre (usuario_id, fecha_guardado)
+    Lista de cursos guardados de un usuario, ordenada por fecha.
+
+idx_cursos_guardados_curso
+    INDEX sobre (curso_id)
+    Permite saber qué usuarios guardaron un curso.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+No tiene triggers propios.
+
+
+================================================================================
+7. TABLA: objetivos_curso
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el arreglo learningObjectives del curso. Cada fila es un objetivo de
+aprendizaje mostrado en la página de detalle.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+curso_id               INTEGER  NOT NULL
+descripcion            TEXT     NOT NULL
+orden                  INTEGER  NOT NULL DEFAULT 0
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_objetivos_curso_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_objetivos_curso_curso
+    INDEX sobre (curso_id, orden)
+    Devuelve los objetivos de un curso en el orden correcto.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_objetivos_curso_fecha_actualizacion
+    Momento: AFTER UPDATE ON objetivos_curso FOR EACH ROW
+    Lógica:
+        UPDATE objetivos_curso
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+8. TABLA: secciones
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el arreglo sections del curso. La cantidad de lecciones
+(lessonsCount) no se guarda aquí: se calcula contando filas de lecciones.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+curso_id               INTEGER  NOT NULL
+titulo                 TEXT     NOT NULL
+descripcion            TEXT
+duracion               TEXT
+orden                  INTEGER  NOT NULL DEFAULT 0
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_secciones_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_secciones_curso
+    INDEX sobre (curso_id, orden)
+    Devuelve las secciones de un curso en orden.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_secciones_fecha_actualizacion
+    Momento: AFTER UPDATE ON secciones FOR EACH ROW
+    Lógica:
+        UPDATE secciones
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+9. TABLA: lecciones
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el arreglo content de cada sección. El contenido multimedia de cada
+lección vive en contenido_lecciones.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+seccion_id             INTEGER  NOT NULL
+titulo                 TEXT     NOT NULL
+descripcion            TEXT
+orden                  INTEGER  NOT NULL DEFAULT 0
+
+es_preview             INTEGER  NOT NULL DEFAULT 0
+    CHECK (es_preview IN (0, 1))
+    1 = la lección puede verse gratis como vista previa.
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_lecciones_seccion
+    seccion_id -> secciones(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_lecciones_seccion
+    INDEX sobre (seccion_id, orden)
+    Devuelve las lecciones de una sección en orden.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_lecciones_fecha_actualizacion
+    Momento: AFTER UPDATE ON lecciones FOR EACH ROW
+    Lógica:
+        UPDATE lecciones
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+10. TABLA: contenido_lecciones
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el arreglo content de cada lección. Tipos soportados por el frontend:
+video, pdf, text, image, file.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+leccion_id             INTEGER  NOT NULL
+
+tipo                   TEXT     NOT NULL
+    CHECK (tipo IN ('video', 'pdf', 'text', 'image', 'file'))
+
+titulo                 TEXT     NOT NULL
+url                    TEXT
+contenido              TEXT
+
+duracion               TEXT
+tamano_archivo         TEXT
+orden                  INTEGER  NOT NULL DEFAULT 0
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+RESTRICCIÓN CHECK
+--------------------------------------------------------------------------------
+ck_contenido_lecciones_fuente
+    CHECK (
+      (tipo = 'text' AND contenido IS NOT NULL) OR
+      (tipo <> 'text' AND url IS NOT NULL)
+    )
+    Un contenido de texto debe tener la columna contenido; los demás tipos
+    deben tener una URL.
+
+CLAVE FORÁNEA
+--------------------------------------------------------------------------------
+fk_contenido_lecciones_leccion
+    leccion_id -> lecciones(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_contenido_lecciones_leccion
+    INDEX sobre (leccion_id, orden)
+    Devuelve el contenido de una lección en orden.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_contenido_lecciones_fecha_actualizacion
+    Momento: AFTER UPDATE ON contenido_lecciones FOR EACH ROW
+    Lógica:
+        UPDATE contenido_lecciones
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+11. TABLA: recursos
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reemplaza el servicio resourceService del frontend. Un recurso puede ser global
+(curso_id NULL) o estar asociado a un curso.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+
+curso_id               INTEGER
+    NULL = recurso global.
+
+subido_por             INTEGER  NOT NULL
+    Usuario que subió el recurso.
+
+tipo                   TEXT     NOT NULL
+    CHECK (tipo IN ('video', 'pdf', 'image', 'file'))
+
+titulo                 TEXT     NOT NULL
+nombre_archivo         TEXT     NOT NULL
+url                    TEXT     NOT NULL
+tamano_archivo         TEXT
+
+fecha_subida           TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_recursos_curso
+    curso_id -> cursos(id)
+    ON DELETE SET NULL
+    ON UPDATE CASCADE
+    Si se elimina el curso, el recurso no se borra: pasa a ser global.
+
+fk_recursos_usuario
+    subido_por -> usuarios(id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+    Si se elimina el usuario, se eliminan sus recursos.
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_recursos_curso
+    INDEX sobre (curso_id)
+
+idx_recursos_usuario
+    INDEX sobre (subido_por)
+
+idx_recursos_tipo
+    INDEX sobre (tipo)
+
+idx_recursos_fecha_subida
+    INDEX sobre (fecha_subida)
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_recursos_fecha_actualizacion
+    Momento: AFTER UPDATE ON recursos FOR EACH ROW
+    Lógica:
+        UPDATE recursos
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+12. TABLA: resenas
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Reseñas y calificaciones de los alumnos sobre los cursos. Los campos
+cursos.rating y reviewsCount del frontend se calculan agregando esta tabla:
+    AVG(calificacion) y COUNT(*)
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+usuario_id             INTEGER  NOT NULL
+curso_id               INTEGER  NOT NULL
+
+calificacion           INTEGER  NOT NULL
+    CHECK (calificacion BETWEEN 1 AND 5)
+
+comentario             TEXT
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+eliminado_en           TEXT
+    NULL = vigente (borrado lógico).
+
+RESTRICCIÓN ÚNICA
+--------------------------------------------------------------------------------
+uq_resenas_usuario_curso
+    UNIQUE (usuario_id, curso_id)
+    Un alumno solo puede reseñar una vez el mismo curso.
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_resenas_usuario
+    usuario_id -> usuarios(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_resenas_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_resenas_curso
+    INDEX sobre (curso_id, fecha_creacion)
+    Lista reseñas de un curso ordenadas por fecha.
+
+idx_resenas_usuario
+    INDEX sobre (usuario_id)
+    Permite obtener las reseñas de un usuario.
+
+idx_resenas_calificacion
+    INDEX sobre (curso_id, calificacion)
+    Acelera el cálculo de promedio y el filtro por estrellas.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_resenas_fecha_actualizacion
+    Momento: AFTER UPDATE ON resenas FOR EACH ROW
+    Lógica:
+        UPDATE resenas
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+CONSULTA DE APOYO
+--------------------------------------------------------------------------------
+Rating y cantidad de reseñas de un curso:
+    SELECT ROUND(AVG(calificacion), 2) AS rating, COUNT(*) AS reviews_count
+    FROM resenas
+    WHERE curso_id = ? AND eliminado_en IS NULL;
+
+
+================================================================================
+13. TABLA: progreso_lecciones
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Marca qué lecciones completó el alumno dentro de una inscripción. Los triggers
+recalculan automáticamente inscripciones.progreso (0-100) al insertar,
+actualizar o eliminar filas.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+inscripcion_id         INTEGER  NOT NULL
+leccion_id             INTEGER  NOT NULL
+
+completado             INTEGER  NOT NULL DEFAULT 0
+    CHECK (completado IN (0, 1))
+    0 = pendiente, 1 = completada.
+
+fecha_completado       TEXT
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+RESTRICCIÓN ÚNICA
+--------------------------------------------------------------------------------
+uq_progreso_lecciones_inscripcion_leccion
+    UNIQUE (inscripcion_id, leccion_id)
+    Una sola fila por lección dentro de la inscripción.
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_progreso_lecciones_inscripcion
+    inscripcion_id -> inscripciones(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_progreso_lecciones_leccion
+    leccion_id -> lecciones(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_progreso_lecciones_leccion
+    INDEX sobre (leccion_id)
+    Permite saber qué alumnos completaron una lección.
+
+idx_progreso_lecciones_inscripcion
+    INDEX sobre (inscripcion_id, completado)
+    Acelera el cálculo de progreso de una inscripción.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+1) trg_progreso_lecciones_fecha_actualizacion
+   Momento: AFTER UPDATE ON progreso_lecciones FOR EACH ROW
+   Lógica:
+       UPDATE progreso_lecciones
+       SET fecha_actualizacion = CURRENT_TIMESTAMP
+       WHERE id = OLD.id;
+
+2) trg_progreso_lecciones_insert
+   Momento: AFTER INSERT ON progreso_lecciones FOR EACH ROW
+   Lógica:
+       Recalcula inscripciones.progreso para NEW.inscripcion_id.
+
+       Fórmula:
+           porcentaje = ROUND(100.0 * lecciones_completadas / total_lecciones)
+
+       Detalles:
+       - total_lecciones cuenta las lecciones vigentes (eliminado_en IS NULL)
+         que pertenecen al curso de la inscripción.
+       - lecciones_completadas cuenta las filas de progreso_lecciones con
+         completado = 1 para esa inscripción.
+       - Si el curso no tiene lecciones, el progreso queda en 0.
+
+   SQL:
+       UPDATE inscripciones
+       SET progreso = (
+         SELECT CASE
+           WHEN COUNT(l.id) = 0 THEN 0
+           ELSE CAST(
+             ROUND(
+               100.0 * SUM(
+                 CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END
+               ) / COUNT(l.id)
+             ) AS INTEGER
+           )
+         END
+         FROM lecciones l
+         INNER JOIN secciones s ON s.id = l.seccion_id
+         LEFT JOIN progreso_lecciones pl
+           ON pl.leccion_id = l.id
+          AND pl.inscripcion_id = NEW.inscripcion_id
+         WHERE s.curso_id = (
+           SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+         )
+           AND l.eliminado_en IS NULL
+       )
+       WHERE id = NEW.inscripcion_id;
+
+3) trg_progreso_lecciones_update
+   Momento: AFTER UPDATE ON progreso_lecciones FOR EACH ROW
+   Lógica:
+       Igual que el trigger de INSERT, pero usa NEW.inscripcion_id.
+       Se ejecuta cuando cambia completado o fecha_completado.
+
+4) trg_progreso_lecciones_delete
+   Momento: AFTER DELETE ON progreso_lecciones FOR EACH ROW
+   Lógica:
+       Igual que el trigger de INSERT, pero usa OLD.inscripcion_id.
+       Se ejecuta al eliminar una fila de progreso.
+
+COMPORTAMIENTO OBSERVADO EN PRUEBAS
+--------------------------------------------------------------------------------
+Con 3 lecciones en el curso:
+  - Completar 1 lección  -> progreso = 33
+  - Completar 3 lecciones -> progreso = 100
+  - Desmarcar 1 lección  -> progreso = 67
+  - Al eliminar una fila de progreso, el porcentaje se recalcula.
+
+
+================================================================================
+14. TABLA: pagos
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Registro de compras/inscripciones pagadas. El carrito del frontend es local; al
+confirmar una compra se crea un pago y, cuando corresponda, una inscripción.
+
+inscripcion_id es opcional porque el pago puede registrarse antes de crear la
+inscripción.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+
+inscripcion_id         INTEGER
+    NULL = pago sin inscripción asociada.
+
+usuario_id             INTEGER  NOT NULL
+curso_id               INTEGER  NOT NULL
+
+monto                  REAL     NOT NULL
+    CHECK (monto >= 0)
+
+moneda                 TEXT     NOT NULL DEFAULT 'USD'
+
+metodo                 TEXT     NOT NULL DEFAULT 'tarjeta'
+    CHECK (metodo IN ('tarjeta', 'paypal', 'transferencia', 'gratis'))
+
+estado                 TEXT     NOT NULL DEFAULT 'pendiente'
+    CHECK (estado IN ('pendiente', 'completado', 'fallido',
+                      'reembolsado', 'cancelado'))
+
+referencia             TEXT
+    ID de la pasarela de pago.
+
+fecha_pago             TEXT
+
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_pagos_inscripcion
+    inscripcion_id -> inscripciones(id)
+    ON DELETE SET NULL
+    ON UPDATE CASCADE
+    Si se elimina la inscripción, el pago se conserva como histórico.
+
+fk_pagos_usuario
+    usuario_id -> usuarios(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_pagos_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_pagos_usuario
+    INDEX sobre (usuario_id, fecha_creacion)
+    Historial de pagos de un usuario.
+
+idx_pagos_curso
+    INDEX sobre (curso_id)
+
+idx_pagos_estado
+    INDEX sobre (estado)
+
+idx_pagos_fecha_pago
+    INDEX sobre (fecha_pago)
+
+uq_pagos_referencia
+    UNIQUE INDEX parcial sobre (referencia)
+    WHERE referencia IS NOT NULL
+    La referencia de la pasarela no puede repetirse, pero se permiten varias
+    filas con referencia NULL.
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_pagos_fecha_actualizacion
+    Momento: AFTER UPDATE ON pagos FOR EACH ROW
+    Lógica:
+        UPDATE pagos
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+15. TABLA: certificados
+================================================================================
+
+PROPÓSITO
+--------------------------------------------------------------------------------
+Certificados emitidos al completar un curso. El PDF se genera en el frontend
+(certificateService), pero aquí se guarda el registro verificable con su código
+único.
+
+COLUMNAS
+--------------------------------------------------------------------------------
+id                     INTEGER  NOT NULL PRIMARY KEY AUTOINCREMENT
+inscripcion_id         INTEGER  NOT NULL
+usuario_id             INTEGER  NOT NULL
+curso_id               INTEGER  NOT NULL
+
+codigo                 TEXT     NOT NULL
+    Código único de verificación del certificado.
+
+nombre_completo        TEXT     NOT NULL
+    Nombre impreso en el certificado.
+
+url                    TEXT
+    URL del PDF generado/almacenado.
+
+duracion               TEXT
+    Duración total del curso al momento de emitir la constancia.
+
+modalidad              TEXT     NOT NULL DEFAULT 'En línea'
+    Modalidad del curso (en línea, presencial o híbrida).
+
+facilitador            TEXT
+    Nombre del facilitador o instructor responsable.
+
+contenido_tematico     TEXT
+    Arreglo JSON con los temas / módulos del curso.
+
+fecha_emision          TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_creacion         TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+fecha_actualizacion    TEXT     NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+RESTRICCIONES ÚNICAS
+--------------------------------------------------------------------------------
+uq_certificados_inscripcion
+    UNIQUE (inscripcion_id)
+    Un certificado por inscripción.
+
+uq_certificados_codigo
+    UNIQUE (codigo)
+    El código de verificación no se puede repetir.
+
+CLAVES FORÁNEAS
+--------------------------------------------------------------------------------
+fk_certificados_inscripcion
+    inscripcion_id -> inscripciones(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_certificados_usuario
+    usuario_id -> usuarios(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+fk_certificados_curso
+    curso_id -> cursos(id) ON DELETE CASCADE ON UPDATE CASCADE
+
+ÍNDICES
+--------------------------------------------------------------------------------
+idx_certificados_usuario
+    INDEX sobre (usuario_id, fecha_emision)
+    Certificados de un usuario ordenados por fecha.
+
+idx_certificados_curso
+    INDEX sobre (curso_id)
+
+idx_certificados_fecha
+    INDEX sobre (fecha_emision)
+
+TRIGGERS
+--------------------------------------------------------------------------------
+trg_certificados_fecha_actualizacion
+    Momento: AFTER UPDATE ON certificados FOR EACH ROW
+    Lógica:
+        UPDATE certificados
+        SET fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE id = OLD.id;
+
+
+================================================================================
+16. RESUMEN DE RELACIONES
+================================================================================
+
+usuarios 1—1 alumnos
+    alumnos.usuario_id -> usuarios.id (CASCADE)
+
+usuarios 1—1 instructores
+    instructores.usuario_id -> usuarios.id (CASCADE)
+
+usuarios 1—N cursos
+    cursos.instructor_id -> usuarios.id (RESTRICT)
+
+usuarios 1—N inscripciones
+    inscripciones.usuario_id -> usuarios.id (CASCADE)
+
+cursos 1—N inscripciones
+    inscripciones.curso_id -> cursos.id (CASCADE)
+
+usuarios 1—N cursos_guardados
+    cursos_guardados.usuario_id -> usuarios.id (CASCADE)
+
+cursos 1—N cursos_guardados
+    cursos_guardados.curso_id -> cursos.id (CASCADE)
+
+cursos 1—N objetivos_curso
+    objetivos_curso.curso_id -> cursos.id (CASCADE)
+
+cursos 1—N secciones
+    secciones.curso_id -> cursos.id (CASCADE)
+
+secciones 1—N lecciones
+    lecciones.seccion_id -> secciones.id (CASCADE)
+
+lecciones 1—N contenido_lecciones
+    contenido_lecciones.leccion_id -> lecciones.id (CASCADE)
+
+cursos 1—N recursos
+    recursos.curso_id -> cursos.id (SET NULL)
+
+usuarios 1—N recursos
+    recursos.subido_por -> usuarios.id (CASCADE)
+
+usuarios 1—N resenas
+    resenas.usuario_id -> usuarios.id (CASCADE)
+
+cursos 1—N resenas
+    resenas.curso_id -> cursos.id (CASCADE)
+
+inscripciones 1—N progreso_lecciones
+    progreso_lecciones.inscripcion_id -> inscripciones.id (CASCADE)
+
+lecciones 1—N progreso_lecciones
+    progreso_lecciones.leccion_id -> lecciones.id (CASCADE)
+
+inscripciones 1—N pagos
+    pagos.inscripcion_id -> inscripciones.id (SET NULL)
+
+usuarios 1—N pagos
+    pagos.usuario_id -> usuarios.id (CASCADE)
+
+cursos 1—N pagos
+    pagos.curso_id -> cursos.id (CASCADE)
+
+inscripciones 1—1 certificados
+    certificados.inscripcion_id -> inscripciones.id (CASCADE)
+
+usuarios 1—N certificados
+    certificados.usuario_id -> usuarios.id (CASCADE)
+
+cursos 1—N certificados
+    certificados.curso_id -> cursos.id (CASCADE)
+
+
+================================================================================
+17. RESUMEN DE TRIGGERS
+================================================================================
+
+Triggers de fecha_actualizacion (todos con la misma lógica):
+--------------------------------------------------------------------------------
+trg_usuarios_fecha_actualizacion              -> usuarios             (id)
+trg_alumnos_fecha_actualizacion               -> alumnos              (usuario_id)
+trg_instructores_fecha_actualizacion          -> instructores         (usuario_id)
+trg_cursos_fecha_actualizacion                -> cursos               (id)
+trg_inscripciones_fecha_actualizacion         -> inscripciones        (id)
+trg_objetivos_curso_fecha_actualizacion       -> objetivos_curso      (id)
+trg_secciones_fecha_actualizacion             -> secciones            (id)
+trg_lecciones_fecha_actualizacion             -> lecciones            (id)
+trg_contenido_lecciones_fecha_actualizacion   -> contenido_lecciones  (id)
+trg_recursos_fecha_actualizacion              -> recursos             (id)
+trg_resenas_fecha_actualizacion               -> resenas              (id)
+trg_progreso_lecciones_fecha_actualizacion    -> progreso_lecciones   (id)
+trg_pagos_fecha_actualizacion                 -> pagos                (id)
+trg_certificados_fecha_actualizacion          -> certificados         (id)
+
+Patrón:
+    AFTER UPDATE ON <tabla>
+    FOR EACH ROW
+    BEGIN
+      UPDATE <tabla>
+      SET fecha_actualizacion = CURRENT_TIMESTAMP
+      WHERE <pk> = OLD.<pk>;
+    END;
+
+Triggers de lógica de negocio:
+--------------------------------------------------------------------------------
+trg_progreso_lecciones_insert
+    AFTER INSERT ON progreso_lecciones
+    Recalcula inscripciones.progreso para la inscripción insertada.
+
+trg_progreso_lecciones_update
+    AFTER UPDATE ON progreso_lecciones
+    Recalcula inscripciones.progreso para la inscripción actualizada.
+
+trg_progreso_lecciones_delete
+    AFTER DELETE ON progreso_lecciones
+    Recalcula inscripciones.progreso para la inscripción afectada.
+
+Tablas sin triggers propios:
+--------------------------------------------------------------------------------
+- cursos_guardados
+
+
+================================================================================
+18. ORDEN DE EJECUCIÓN DE MIGRACIONES
+================================================================================
+
+Ejecutar en este orden:
+
+  001_create_usuarios.sql
+  002_create_alumnos.sql
+  003_create_cursos.sql
+  004_create_inscripciones.sql
+  005_create_cursos_guardados.sql
+  006_create_objetivos_curso.sql
+  007_create_secciones.sql
+  008_create_lecciones.sql
+  009_create_contenido_lecciones.sql
+  010_create_recursos.sql
+  011_create_instructores.sql
+  012_create_resenas.sql
+  013_create_progreso_lecciones.sql
+  014_create_pagos.sql
+  015_create_certificados.sql
+  016_add_certificado_detalles.sql
+
+Alternativa:
+  sqlite3 plataforma.db < database/schema.sql
+
+IMPORTANTE:
+  - Ejecutar PRAGMA foreign_keys = ON; en cada conexión.
+  - Los triggers deben crearse después de sus tablas, y schema.sql ya respeta
+    ese orden.
+
+
+================================================================================
+19. ORDEN RECOMENDADO DE DROP
+================================================================================
+
+Para reiniciar la base de datos sin conflictos de claves foráneas:
+
+DROP TABLE IF EXISTS recursos;
+DROP TABLE IF EXISTS progreso_lecciones;
+DROP TABLE IF EXISTS certificados;
+DROP TABLE IF EXISTS pagos;
+DROP TABLE IF EXISTS resenas;
+DROP TABLE IF EXISTS cursos_guardados;
+DROP TABLE IF EXISTS contenido_lecciones;
+DROP TABLE IF EXISTS lecciones;
+DROP TABLE IF EXISTS secciones;
+DROP TABLE IF EXISTS objetivos_curso;
+DROP TABLE IF EXISTS inscripciones;
+DROP TABLE IF EXISTS instructores;
+DROP TABLE IF EXISTS cursos;
+DROP TABLE IF EXISTS alumnos;
+DROP TABLE IF EXISTS usuarios;
+
+Este orden elimina primero las tablas hijas y al final las tablas padre.
+
+
+================================================================================
+FIN DEL DOCUMENTO
+================================================================================
