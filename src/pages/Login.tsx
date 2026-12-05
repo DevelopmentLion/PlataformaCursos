@@ -37,7 +37,11 @@ const Login: React.FC = () => {
     if (account) {
       navigateAfterLogin(account);
     } else {
-      setError('Credenciales inválidas. Intenta con las credenciales mostradas arriba.');
+      setError(
+        isApiEnabled()
+          ? 'Credenciales inválidas. Verifica tu correo y contraseña.'
+          : 'Credenciales inválidas. Intenta con las credenciales mostradas arriba.',
+      );
     }
   };
 
@@ -62,14 +66,8 @@ const Login: React.FC = () => {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2, textAlign: 'center' }}>
           Accede a tu cuenta para continuar aprendiendo
         </Typography>
-        <Alert severity="info" sx={{ mb: 3 }}>
-          {isApiEnabled() ? (
-            <Typography variant="body2">
-              <strong>Super Admin:</strong> felix@edunova.com / Leon2411
-              <br />
-              Las cuentas de docentes y alumnos se crean desde el panel de administración.
-            </Typography>
-          ) : (
+        {!isApiEnabled() && (
+          <Alert severity="info" sx={{ mb: 3 }}>
             <Typography variant="body2">
               <strong>Super Admin:</strong> superadmin@plataforma.com / super123<br />
               <strong>Docente 1:</strong> docente1@plataforma.com / docente123<br />
@@ -77,8 +75,8 @@ const Login: React.FC = () => {
               <strong>Alumno 1:</strong> alumno1@plataforma.com / alumno123<br />
               <strong>Alumno 2:</strong> alumno2@plataforma.com / alumno123
             </Typography>
-          )}
-        </Alert>
+          </Alert>
+        )}
 
         {error && (
           <Alert severity="error" sx={{ mb: 3 }}>
