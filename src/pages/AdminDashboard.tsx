@@ -38,9 +38,9 @@ const AdminDashboard: React.FC = () => {
     setDeleteDialog({ open: true, course });
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (deleteDialog.course) {
-      courseService.deleteCourse(deleteDialog.course.id);
+      await courseService.deleteCourse(deleteDialog.course.id);
       setCourses(courseService.getAllCourses());
       setDeleteDialog({ open: false, course: null });
     }

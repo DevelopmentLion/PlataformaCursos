@@ -1,4 +1,5 @@
-import { Inscripcion } from '../types/inscripcion';
+import { Inscripcion, EstadoInscripcion } from '../types/inscripcion';
+import { apiRequest, buildQuery, isApiEnabled, readField, toId } from './apiClient';
 
 const INSCRIPCIONES_STORAGE_KEY = 'inscripciones';
 
@@ -102,23 +103,70 @@ const generarId = (): string =>
 const normalizarProgreso = (progreso: number): number =>
   Math.min(100, Math.max(0, Math.round(progreso)));
 
+const ESTADOS: EstadoInscripcion[] = ['activa', 'completada', 'cancelada'];
+
+const normalizarEstado = (value: unknown): EstadoInscripcion => {
+  const estado = String(value ?? '');
+  return ESTADOS.includes(estado as EstadoInscripcion)
+    ? (estado as EstadoInscripcion)
+    : 'activa';
+};
+
+/** Normaliza una respuesta del backend o un registro local al tipo Inscripcion. */
+export const normalizeInscripcion = (raw: unknown): Inscripcion => {
+  const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const fechaInscripcion = readField<string>(item, 'fechaInscripcion', 'fecha_inscripcion');
+  const fechaActualizacion = readField<string>(
+    item,
+    'fechaActualizacion',
+    'fecha_actualizacion',
+  );
+
+  return {
+    id: toId(readField(item, 'id')),
+    usuarioId: toId(readField(item, 'usuarioId', 'usuario_id')),
+    cursoId: toId(readField(item, 'cursoId', 'curso_id')),
+    estado: normalizarEstado(readField(item, 'estado', 'status')),
+    progreso: normalizarProgreso(Number(readField(item, 'progreso', 'progress') ?? 0)),
+    fechaInscripcion: String(fechaInscripcion ?? now()),
+    fechaCompletado:
+      readField<string>(item, 'fechaCompletado', 'fecha_completado') ?? undefined,
+    ultimoAcceso: readField<string>(item, 'ultimoAcceso', 'ultimo_acceso') ?? undefined,
+    fechaActualizacion: String(fechaActualizacion ?? now()),
+  };
+};
+
 const leer = (): Inscripcion[] => {
   const stored = localStorage.getItem(INSCRIPCIONES_STORAGE_KEY);
-  if (!stored) {
-    localStorage.setItem(INSCRIPCIONES_STORAGE_KEY, JSON.stringify(mockInscripciones));
-    return mockInscripciones.map((inscripcion) => ({ ...inscripcion }));
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed)) return parsed.map(normalizeInscripcion);
+    } catch {
+      // Si el contenido local está corrupto, se continúa con los valores por defecto.
+    }
   }
 
-  try {
-    const parsed = JSON.parse(stored);
-    return Array.isArray(parsed) ? (parsed as Inscripcion[]) : [];
-  } catch {
-    return [];
-  }
+  // En modo API los datos reales vienen del backend; no se deben sembrar mocks.
+  if (isApiEnabled()) return [];
+
+  localStorage.setItem(INSCRIPCIONES_STORAGE_KEY, JSON.stringify(mockInscripciones));
+  return mockInscripciones.map((inscripcion) => ({ ...inscripcion }));
 };
 
 const guardar = (inscripciones: Inscripcion[]): void => {
   localStorage.setItem(INSCRIPCIONES_STORAGE_KEY, JSON.stringify(inscripciones));
+};
+
+const upsertLocal = (inscripcion: Inscripcion): void => {
+  const inscripciones = leer();
+  const index = inscripciones.findIndex((item) => item.id === inscripcion.id);
+  if (index >= 0) {
+    inscripciones[index] = inscripcion;
+  } else {
+    inscripciones.push(inscripcion);
+  }
+  guardar(inscripciones);
 };
 
 const aplicarProgreso = (inscripcion: Inscripcion, progreso: number): Inscripcion => {
@@ -128,12 +176,23 @@ const aplicarProgreso = (inscripcion: Inscripcion, progreso: number): Inscripcio
   return {
     ...inscripcion,
     progreso: valor,
-    estado: completada ? 'completada' : inscripcion.estado === 'completada' ? 'activa' : inscripcion.estado,
+    estado: completada
+      ? 'completada'
+      : inscripcion.estado === 'completada'
+      ? 'activa'
+      : inscripcion.estado,
     fechaCompletado: completada ? inscripcion.fechaCompletado || now() : undefined,
     fechaActualizacion: now(),
   };
 };
 
+/**
+ * Servicio de inscripciones.
+ *
+ * - Con `REACT_APP_API_URL` definido, los datos se cargan desde D1 en el
+ *   arranque (`refreshFromApi`) y las escrituras se envían al backend.
+ * - Sin API, se conserva el respaldo en localStorage con datos demo.
+ */
 export const inscripcionService = {
   getAll: (): Inscripcion[] => leer(),
 
@@ -159,7 +218,40 @@ export const inscripcionService = {
     return !!inscripcion && inscripcion.estado !== 'cancelada';
   },
 
-  inscribir: (usuarioId: string, cursoId: string): Inscripcion => {
+  /** Reemplaza la caché local con las inscripciones del backend. */
+  refreshFromApi: async (): Promise<Inscripcion[]> => {
+    if (!isApiEnabled()) return leer();
+
+    const collected: Inscripcion[] = [];
+    const pageSize = 100;
+    let offset = 0;
+
+    // El backend limita a 100 filas por página; se pagina hasta agotar.
+    for (let guard = 0; guard < 100; guard += 1) {
+      const data = await apiRequest<unknown[]>(
+        `/inscripciones${buildQuery({ limit: pageSize, offset })}`,
+      );
+      const page = Array.isArray(data) ? data.map(normalizeInscripcion) : [];
+      collected.push(...page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    guardar(collected);
+    return collected;
+  },
+
+  inscribir: async (usuarioId: string, cursoId: string): Promise<Inscripcion> => {
+    if (isApiEnabled()) {
+      const created = await apiRequest<unknown>(`/usuarios/${usuarioId}/inscripciones`, {
+        method: 'POST',
+        body: { cursoId },
+      });
+      const normalized = normalizeInscripcion(created);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
     const inscripciones = leer();
     const existente = inscripciones.find(
       (inscripcion) => inscripcion.usuarioId === usuarioId && inscripcion.cursoId === cursoId,
@@ -199,7 +291,17 @@ export const inscripcionService = {
     return nueva;
   },
 
-  actualizarProgreso: (id: string, progreso: number): Inscripcion | null => {
+  actualizarProgreso: async (id: string, progreso: number): Promise<Inscripcion | null> => {
+    if (isApiEnabled()) {
+      const updated = await apiRequest<unknown>(`/inscripciones/${id}`, {
+        method: 'PATCH',
+        body: { progreso },
+      });
+      const normalized = normalizeInscripcion(updated);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
     const inscripciones = leer();
     const indice = inscripciones.findIndex((inscripcion) => inscripcion.id === id);
     if (indice === -1) return null;
@@ -210,16 +312,28 @@ export const inscripcionService = {
     return actualizada;
   },
 
-  actualizarProgresoPorCurso: (
+  actualizarProgresoPorCurso: async (
     usuarioId: string,
     cursoId: string,
     progreso: number,
-  ): Inscripcion | null => {
+  ): Promise<Inscripcion | null> => {
     const inscripcion = inscripcionService.getByUsuarioYCurso(usuarioId, cursoId);
-    return inscripcion ? inscripcionService.actualizarProgreso(inscripcion.id, progreso) : null;
+    return inscripcion
+      ? inscripcionService.actualizarProgreso(inscripcion.id, progreso)
+      : null;
   },
 
-  completar: (id: string): Inscripcion | null => {
+  completar: async (id: string): Promise<Inscripcion | null> => {
+    if (isApiEnabled()) {
+      const updated = await apiRequest<unknown>(`/inscripciones/${id}`, {
+        method: 'PATCH',
+        body: { estado: 'completada', progreso: 100 },
+      });
+      const normalized = normalizeInscripcion(updated);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
     const inscripciones = leer();
     const indice = inscripciones.findIndex((inscripcion) => inscripcion.id === id);
     if (indice === -1) return null;
@@ -237,7 +351,17 @@ export const inscripcionService = {
     return completada;
   },
 
-  cancelar: (id: string): Inscripcion | null => {
+  cancelar: async (id: string): Promise<Inscripcion | null> => {
+    if (isApiEnabled()) {
+      const updated = await apiRequest<unknown>(`/inscripciones/${id}`, {
+        method: 'PATCH',
+        body: { estado: 'cancelada' },
+      });
+      const normalized = normalizeInscripcion(updated);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
     const inscripciones = leer();
     const indice = inscripciones.findIndex((inscripcion) => inscripcion.id === id);
     if (indice === -1) return null;
@@ -253,12 +377,20 @@ export const inscripcionService = {
     return cancelada;
   },
 
-  eliminar: (id: string): boolean => {
+  eliminar: async (id: string): Promise<boolean> => {
     const inscripciones = leer();
-    const filtradas = inscripciones.filter((inscripcion) => inscripcion.id !== id);
-    if (filtradas.length === inscripciones.length) return false;
+    const inscripcion = inscripciones.find((item) => item.id === id);
+    if (!inscripcion) return false;
 
-    guardar(filtradas);
+    if (isApiEnabled()) {
+      // El backend cancela la inscripción en lugar de borrarla físicamente.
+      await apiRequest<unknown>(
+        `/usuarios/${inscripcion.usuarioId}/inscripciones/${inscripcion.cursoId}`,
+        { method: 'DELETE' },
+      );
+    }
+
+    guardar(inscripciones.filter((item) => item.id !== id));
     return true;
   },
 

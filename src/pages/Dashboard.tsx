@@ -69,6 +69,7 @@ const Dashboard: React.FC = () => {
     enrollmentId: string;
     duration: string;
     facilitator: string;
+    modality: string;
     thematicContent: string[];
   } | null>(null);
   const [certFullName, setCertFullName] = React.useState('');
@@ -132,6 +133,7 @@ const Dashboard: React.FC = () => {
       enrollmentId: enrollment.id,
       duration: course.duration,
       facilitator: course.instructor,
+      modality: course.modality || 'En línea',
       thematicContent: (course.sections || []).map((section) => section.title),
     });
     setCertFullName('');
@@ -155,7 +157,7 @@ const Dashboard: React.FC = () => {
     if (certNameError) setCertNameError(validateFullName(value));
   };
 
-  const handleCertConfirm = () => {
+  const handleCertConfirm = async () => {
     const error = validateFullName(certFullName);
     if (error) {
       setCertNameError(error);
@@ -166,21 +168,29 @@ const Dashboard: React.FC = () => {
 
     // Genera y descarga la constancia en PDF (A4 horizontal) y guarda
     // el registro verificable con su folio para la consulta pública.
-    const certificate = generateCertificatePdf({
-      fullName,
-      courseTitle: certCourse?.title || '',
-      courseId: certCourse?.id || '',
-      studentEmail: user?.email,
-      duration: certCourse?.duration,
-      modality: 'En línea',
-      facilitator: certCourse?.facilitator,
-      thematicContent: certCourse?.thematicContent,
-      inscripcionId: certCourse?.enrollmentId,
-      usuarioId: user?.id,
-    });
+    try {
+      const certificate = await generateCertificatePdf({
+        fullName,
+        courseTitle: certCourse?.title || '',
+        courseId: certCourse?.id || '',
+        studentEmail: user?.email,
+        duration: certCourse?.duration,
+        modality: certCourse?.modality,
+        facilitator: certCourse?.facilitator,
+        thematicContent: certCourse?.thematicContent,
+        inscripcionId: certCourse?.enrollmentId,
+        usuarioId: user?.id,
+      });
 
-    setCertDialog(false);
-    setCertResult(certificate);
+      setCertDialog(false);
+      setCertResult(certificate);
+    } catch (certificateError) {
+      setCertNameError(
+        certificateError instanceof Error
+          ? certificateError.message
+          : 'No se pudo generar la constancia.',
+      );
+    }
   };
 
   const toggleCourseExpansion = (courseId: string) => {

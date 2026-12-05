@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS cursos (
   idioma                 TEXT            NOT NULL DEFAULT 'Español',
   duracion               TEXT,
   bestseller             INTEGER         NOT NULL DEFAULT 0 CHECK (bestseller IN (0, 1)),
+  modalidad              TEXT            NOT NULL DEFAULT 'En línea',
 
   -- Estado y auditoría
   estado                 TEXT            NOT NULL DEFAULT 'publicado'
@@ -743,6 +744,7 @@ CREATE TABLE IF NOT EXISTS certificados (
 
   codigo                 TEXT            NOT NULL,
   nombre_completo        TEXT            NOT NULL,
+  curso_titulo           TEXT,           -- Nombre del curso al emitir
   url                    TEXT,
 
   -- Fotografía académica al momento de emitir la constancia

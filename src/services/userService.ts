@@ -1,9 +1,15 @@
-import { User, Instructor, Student } from '../types/user';
+import { User, UserRole, Instructor, Student } from '../types/user';
+import { apiRequest, buildQuery, isApiEnabled, readField, toId } from './apiClient';
 
 const USERS_STORAGE_KEY = 'users';
 
 /** Compara correos sin espacios ni mayúsculas. */
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
+const toNumber = (value: unknown): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
 
 const mockUsers: User[] = [
   {
@@ -90,46 +96,193 @@ const mockUsers: User[] = [
   },
 ];
 
-export const userService = {
-  getAllUsers: (): User[] => {
-    const stored = localStorage.getItem(USERS_STORAGE_KEY);
-    if (stored) {
-      return JSON.parse(stored);
+/** Campos opcionales que el backend devuelve en camelCase. */
+const optionalUserFields: Array<keyof User> = [
+  'avatar',
+  'createdAt',
+  'bio',
+  'coursesCount',
+  'studentsCount',
+  'rating',
+  'academicTitle',
+  'specialization',
+  'institution',
+  'degree',
+  'experience',
+  'linkedin',
+  'website',
+  'phone',
+  'location',
+  'languages',
+  'certifications',
+];
+
+/** Normaliza un registro del backend o de localStorage al tipo User. */
+export const normalizeUser = (raw: unknown): User => {
+  const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const roleRaw = String(readField(item, 'role', 'rol') ?? 'student');
+  const role: UserRole = (['super_admin', 'instructor', 'student'] as UserRole[]).includes(
+    roleRaw as UserRole,
+  )
+    ? (roleRaw as UserRole)
+    : 'student';
+
+  const isActiveValue = readField<unknown>(item, 'isActive');
+  const estado = readField<unknown>(item, 'estado', 'status');
+
+  const user: User = {
+    id: toId(readField(item, 'id')),
+    email: String(readField(item, 'email') ?? ''),
+    firstName: String(readField(item, 'firstName') ?? readField(item, 'nombres') ?? ''),
+    lastName: String(readField(item, 'lastName') ?? readField(item, 'apellidos') ?? ''),
+    role,
+    isActive:
+      isActiveValue !== undefined
+        ? Boolean(isActiveValue)
+        : estado !== undefined
+        ? estado === 'activo'
+        : true,
+  };
+
+  optionalUserFields.forEach((key) => {
+    const value = item[key as string];
+    if (value !== undefined && value !== null && value !== '') {
+      (user as unknown as Record<string, unknown>)[key as string] = value;
     }
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(mockUsers));
-    return mockUsers;
-  },
+  });
 
-  getUsersByRole: (role: 'super_admin' | 'instructor' | 'student'): User[] => {
-    return userService.getAllUsers().filter((user) => user.role === role);
-  },
+  // Algunos campos pueden venir con nombres alternativos.
+  if (!user.avatar) {
+    const avatar = readField<string>(item, 'avatar_url');
+    if (avatar) user.avatar = avatar;
+  }
+  if (user.coursesCount === undefined && item.courses_count !== undefined) {
+    user.coursesCount = toNumber(item.courses_count);
+  }
+  if (user.studentsCount === undefined && item.students_count !== undefined) {
+    user.studentsCount = toNumber(item.students_count);
+  }
 
-  getActiveUsers: (): User[] => {
-    return userService.getAllUsers().filter((user) => user.isActive);
-  },
+  return user;
+};
 
-  getInstructors: (): Instructor[] => {
-    return userService.getUsersByRole('instructor') as Instructor[];
-  },
+const readLocal = (): User[] => {
+  const stored = localStorage.getItem(USERS_STORAGE_KEY);
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed)) return parsed.map(normalizeUser);
+    } catch {
+      // Si el contenido local está corrupto, se continúa con los valores por defecto.
+    }
+  }
 
-  getStudents: (): Student[] => {
-    return userService.getUsersByRole('student') as Student[];
-  },
+  // En modo API los datos reales vienen del backend; no se deben sembrar mocks.
+  if (isApiEnabled()) return [];
 
-  getUserById: (id: string): User | undefined => {
-    return userService.getAllUsers().find((user) => user.id === id);
-  },
+  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(mockUsers));
+  return mockUsers.map((user) => ({ ...user }));
+};
 
-  getUserByEmail: (email: string): User | undefined => {
-    return userService.getAllUsers().find(
-      (user) => normalizeEmail(user.email) === normalizeEmail(email),
-    );
+const writeLocal = (users: User[]): void => {
+  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+};
+
+const upsertLocal = (user: User): void => {
+  const users = readLocal();
+  const index = users.findIndex((item) => item.id === user.id);
+  if (index >= 0) {
+    users[index] = user;
+  } else {
+    users.push(user);
+  }
+  writeLocal(users);
+};
+
+/** Construye el cuerpo PATCH/POST que entiende el backend. */
+const buildUserBody = (updates: Partial<User>): Record<string, unknown> => {
+  const body: Record<string, unknown> = {};
+
+  if (updates.firstName !== undefined) body.firstName = updates.firstName;
+  if (updates.lastName !== undefined) body.lastName = updates.lastName;
+  if (updates.email !== undefined) body.email = updates.email;
+  if (updates.avatar !== undefined) body.avatar = updates.avatar;
+  if (updates.role !== undefined) body.role = updates.role;
+  if (updates.isActive !== undefined) body.isActive = updates.isActive;
+  if (updates.bio !== undefined) body.bio = updates.bio;
+  if (updates.academicTitle !== undefined) body.academicTitle = updates.academicTitle;
+  if (updates.specialization !== undefined) body.specialization = updates.specialization;
+  if (updates.institution !== undefined) body.institution = updates.institution;
+  if (updates.degree !== undefined) body.degree = updates.degree;
+  if (updates.experience !== undefined) body.experience = updates.experience;
+  if (updates.linkedin !== undefined) body.linkedin = updates.linkedin;
+  if (updates.website !== undefined) body.website = updates.website;
+  if (updates.phone !== undefined) body.phone = updates.phone;
+  if (updates.location !== undefined) body.location = updates.location;
+  if (updates.languages !== undefined) body.languages = JSON.stringify(updates.languages);
+  if (updates.certifications !== undefined) {
+    body.certifications = JSON.stringify(updates.certifications);
+  }
+
+  return body;
+};
+
+/** Contraseña temporal para cuentas creadas sin contraseña (p. ej. Google). */
+const generatePassword = (): string =>
+  `edu-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+
+/**
+ * Servicio de usuarios.
+ *
+ * - Con `REACT_APP_API_URL` definido, los datos se cargan desde D1 en el
+ *   arranque (`refreshFromApi`) y las escrituras se envían al backend.
+ * - Sin API, se conserva el respaldo en localStorage con datos demo.
+ */
+export const userService = {
+  getAllUsers: (): User[] => readLocal(),
+
+  getUsersByRole: (role: UserRole): User[] =>
+    readLocal().filter((user) => user.role === role),
+
+  getActiveUsers: (): User[] => readLocal().filter((user) => user.isActive),
+
+  getInstructors: (): Instructor[] =>
+    userService.getUsersByRole('instructor') as Instructor[],
+
+  getStudents: (): Student[] => userService.getUsersByRole('student') as Student[],
+
+  getUserById: (id: string): User | undefined =>
+    readLocal().find((user) => user.id === id),
+
+  getUserByEmail: (email: string): User | undefined =>
+    readLocal().find((user) => normalizeEmail(user.email) === normalizeEmail(email)),
+
+  /** Reemplaza la caché local con los usuarios del backend. */
+  refreshFromApi: async (): Promise<User[]> => {
+    if (!isApiEnabled()) return readLocal();
+
+    const collected: User[] = [];
+    const pageSize = 100;
+    let offset = 0;
+
+    // El backend limita a 100 filas por página; se pagina hasta agotar.
+    for (let guard = 0; guard < 100; guard += 1) {
+      const data = await apiRequest<unknown[]>(
+        `/usuarios${buildQuery({ limit: pageSize, offset })}`,
+      );
+      const page = Array.isArray(data) ? data.map(normalizeUser) : [];
+      collected.push(...page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    writeLocal(collected);
+    return collected;
   },
 
   /**
    * Garantiza que las cuentas demo del login existan y conserven su rol.
-   * Así las credenciales mostradas en la pantalla de acceso siguen funcionando
-   * aunque el registro local se haya borrado o un admin cambiara el rol.
+   * Solo se usa en el respaldo local (sin API).
    */
   restoreDemoUser: (email: string): User | null => {
     const demo = mockUsers.find(
@@ -161,51 +314,78 @@ export const userService = {
     } else {
       users.push(restored);
     }
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    writeLocal(users);
     return restored;
   },
 
-  createUser: (user: Omit<User, 'id'>): User => {
-    const users = userService.getAllUsers();
+  createUser: async (user: Omit<User, 'id'>, password?: string): Promise<User> => {
+    if (isApiEnabled()) {
+      const created = await apiRequest<unknown>('/usuarios', {
+        method: 'POST',
+        body: {
+          ...buildUserBody(user),
+          password: password || generatePassword(),
+        },
+      });
+      const normalized = normalizeUser(created);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
+    const users = readLocal();
     const newUser: User = {
       ...user,
       id: Date.now().toString(),
       createdAt: new Date().toISOString(),
       isActive: true,
     };
-    users.push(newUser);
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    writeLocal([...users, newUser]);
     return newUser;
   },
 
-  updateUser: (id: string, updates: Partial<User>): User | null => {
-    const users = userService.getAllUsers();
+  updateUser: async (id: string, updates: Partial<User>): Promise<User | null> => {
+    if (isApiEnabled()) {
+      const updated = await apiRequest<unknown>(`/usuarios/${id}`, {
+        method: 'PATCH',
+        body: buildUserBody(updates),
+      });
+      const normalized = normalizeUser(updated);
+      upsertLocal(normalized);
+      return normalized;
+    }
+
+    const users = readLocal();
     const index = users.findIndex((user) => user.id === id);
     if (index === -1) return null;
-    
+
     users[index] = { ...users[index], ...updates };
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    writeLocal(users);
     return users[index];
   },
 
-  deleteUser: (id: string): boolean => {
-    const users = userService.getAllUsers();
+  deleteUser: async (id: string): Promise<boolean> => {
+    if (isApiEnabled()) {
+      await apiRequest<unknown>(`/usuarios/${id}`, { method: 'DELETE' });
+      writeLocal(readLocal().filter((user) => user.id !== id));
+      return true;
+    }
+
+    const users = readLocal();
     const filtered = users.filter((user) => user.id !== id);
-    
     if (filtered.length === users.length) return false;
-    
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(filtered));
+
+    writeLocal(filtered);
     return true;
   },
 
-  toggleUserStatus: (id: string): User | null => {
+  toggleUserStatus: async (id: string): Promise<User | null> => {
     const user = userService.getUserById(id);
     if (!user) return null;
 
     return userService.updateUser(id, { isActive: !user.isActive });
   },
 
-  assignInstructorRole: (id: string): User | null => {
+  assignInstructorRole: async (id: string): Promise<User | null> => {
     const user = userService.getUserById(id);
     if (!user || user.role !== 'student') return null;
 
@@ -217,16 +397,11 @@ export const userService = {
     });
   },
 
-  assignStudentRole: (id: string): User | null => {
+  assignStudentRole: async (id: string): Promise<User | null> => {
     const user = userService.getUserById(id);
     if (!user || user.role !== 'instructor') return null;
 
-    const updatedUser = { ...user, role: 'student' as const };
-    delete updatedUser.coursesCount;
-    delete updatedUser.studentsCount;
-    delete updatedUser.rating;
-
-    return userService.updateUser(id, updatedUser);
+    return userService.updateUser(id, { role: 'student' });
   },
 
   resetToMockData: (): void => {

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { getDashboardPath } from '../utils/authRoutes';
 import { User } from '../types/user';
 import GoogleIcon from '../components/GoogleIcon';
+import { isApiEnabled } from '../services/apiClient';
 
 const Login: React.FC = () => {
   const navigate = useNavigate();
@@ -62,13 +63,21 @@ const Login: React.FC = () => {
           Accede a tu cuenta para continuar aprendiendo
         </Typography>
         <Alert severity="info" sx={{ mb: 3 }}>
-          <Typography variant="body2">
-            <strong>Super Admin:</strong> superadmin@plataforma.com / super123<br />
-            <strong>Docente 1:</strong> docente1@plataforma.com / docente123<br />
-            <strong>Docente 2:</strong> docente2@plataforma.com / docente123<br />
-            <strong>Alumno 1:</strong> alumno1@plataforma.com / alumno123<br />
-            <strong>Alumno 2:</strong> alumno2@plataforma.com / alumno123
-          </Typography>
+          {isApiEnabled() ? (
+            <Typography variant="body2">
+              <strong>Super Admin:</strong> felix@edunova.com / Leon2411
+              <br />
+              Las cuentas de docentes y alumnos se crean desde el panel de administración.
+            </Typography>
+          ) : (
+            <Typography variant="body2">
+              <strong>Super Admin:</strong> superadmin@plataforma.com / super123<br />
+              <strong>Docente 1:</strong> docente1@plataforma.com / docente123<br />
+              <strong>Docente 2:</strong> docente2@plataforma.com / docente123<br />
+              <strong>Alumno 1:</strong> alumno1@plataforma.com / alumno123<br />
+              <strong>Alumno 2:</strong> alumno2@plataforma.com / alumno123
+            </Typography>
+          )}
         </Alert>
 
         {error && (

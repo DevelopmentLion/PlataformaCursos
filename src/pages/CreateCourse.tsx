@@ -168,7 +168,17 @@ const CreateCourse: React.FC = () => {
       sections: validSections,
     };
 
-    const createdCourse = courseService.createCourse(newCourse);
+    let createdCourse: Course;
+    try {
+      createdCourse = await courseService.createCourse(newCourse);
+    } catch (createError) {
+      setError(
+        createError instanceof Error
+          ? `No se pudo crear el curso: ${createError.message}`
+          : 'No se pudo crear el curso.',
+      );
+      return;
+    }
 
     try {
       // Persiste objetivos y secciones en las tablas normalizadas.

@@ -15,6 +15,7 @@ export interface Course {
   language: string;
   lastUpdated: string;
   bestseller?: boolean;
+  modality?: string;
   learningObjectives: string[];
   sections: CourseSection[];
   fullDescription: string;

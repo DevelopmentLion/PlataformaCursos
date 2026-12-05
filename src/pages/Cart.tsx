@@ -24,21 +24,29 @@ const Cart: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
     if (!user) {
       navigate('/login', { state: { from: { pathname: '/cart' } } });
       return;
     }
 
-    cart.forEach((item) => {
-      if (!inscripcionService.estaInscrito(user.id, item.id)) {
-        inscripcionService.inscribir(user.id, item.id);
+    try {
+      for (const item of cart) {
+        if (!inscripcionService.estaInscrito(user.id, item.id)) {
+          await inscripcionService.inscribir(user.id, item.id);
+        }
       }
-    });
 
-    clearCart();
-    alert('¡Inscripción completada! Los cursos ya están disponibles en tu panel.');
-    navigate(getDashboardPath(user.role));
+      clearCart();
+      alert('¡Inscripción completada! Los cursos ya están disponibles en tu panel.');
+      navigate(getDashboardPath(user.role));
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo completar la inscripción. Intenta de nuevo.',
+      );
+    }
   };
 
   if (cart.length === 0) {

@@ -62,7 +62,7 @@ const CourseDetail: React.FC = () => {
     }
   };
 
-  const handleEnroll = () => {
+  const handleEnroll = async () => {
     if (!course) return;
 
     if (!user) {
@@ -71,7 +71,7 @@ const CourseDetail: React.FC = () => {
     }
 
     if (!inscripcionService.estaInscrito(user.id, course.id)) {
-      inscripcionService.inscribir(user.id, course.id);
+      await inscripcionService.inscribir(user.id, course.id);
     }
 
     navigate(getDashboardPath(user.role));

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User } from '../types/user';
-import { userService } from '../services/userService';
+import { userService, normalizeUser } from '../services/userService';
+import { ApiError, apiRequest, isApiEnabled } from '../services/apiClient';
 import {
   googleSignIn,
   googleSignOut,
@@ -9,6 +10,19 @@ import {
 } from '../services/firebase';
 
 export interface GoogleLoginResult {
+  ok: boolean;
+  error?: string;
+  user?: User;
+}
+
+export interface RegisterInput {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+}
+
+export interface AuthResult {
   ok: boolean;
   error?: string;
   user?: User;
@@ -23,9 +37,15 @@ const DEMO_PASSWORDS: Record<string, string> = {
   'alumno2@plataforma.com': 'alumno123',
 };
 
+interface AuthResponse {
+  token?: string;
+  user?: unknown;
+}
+
 interface AuthContextType {
   user: User | null;
   login: (email: string, password: string) => Promise<User | null>;
+  register: (input: RegisterInput) => Promise<AuthResult>;
   loginWithGoogle: () => Promise<GoogleLoginResult>;
   logout: () => void;
   isAuthenticated: boolean;
@@ -46,44 +66,119 @@ export const useAuth = () => {
   return context;
 };
 
+/** Contraseña aleatoria para cuentas creadas desde Google. */
+const generatePassword = (): string =>
+  `edu-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+
+/** Normaliza la respuesta de autenticación del backend. */
+const readAuthUser = (data: AuthResponse | unknown): User => {
+  const payload = (data ?? {}) as AuthResponse & Record<string, unknown>;
+  return normalizeUser(payload.user ?? payload);
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   // Evita que las rutas protegidas redirijan al login antes de restaurar la sesión.
   const [isLoading, setIsLoading] = useState(true);
 
+  /** Guarda la sesión actual en memoria y localStorage. */
+  const persistSession = (account: User, token?: string) => {
+    setUser(account);
+    localStorage.setItem('user', JSON.stringify(account));
+    if (token) localStorage.setItem('authToken', token);
+  };
+
   useEffect(() => {
-    // Cargar usuario del localStorage al iniciar
-    const storedUser = localStorage.getItem('user');
-    if (storedUser) {
-      try {
-        const parsedUser = JSON.parse(storedUser) as User;
-        if (!parsedUser?.id || !parsedUser?.role) {
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      const withApi = isApiEnabled();
+
+      if (withApi) {
+        const token = localStorage.getItem('authToken');
+
+        if (!token) {
           localStorage.removeItem('user');
-        } else {
-          // Refresca rol/estado por si un super admin los cambió en otra sesión.
-          const currentUser = userService.getUserById(parsedUser.id);
-          if (!currentUser || currentUser.isActive === false) {
+          if (!cancelled) setIsLoading(false);
+          return;
+        }
+
+        try {
+          const data = await apiRequest<AuthResponse>('/auth/me');
+          const account = readAuthUser(data);
+          if (!account.id || account.isActive === false) {
+            throw new Error('Sesión no válida');
+          }
+          if (!cancelled) {
+            persistSession(account);
+          }
+        } catch {
+          localStorage.removeItem('authToken');
+          localStorage.removeItem('user');
+          if (!cancelled) setUser(null);
+        } finally {
+          if (!cancelled) setIsLoading(false);
+        }
+
+        return;
+      }
+
+      // Respaldo local (sin backend).
+      const storedUser = localStorage.getItem('user');
+      if (storedUser) {
+        try {
+          const parsedUser = JSON.parse(storedUser) as User;
+          if (!parsedUser?.id || !parsedUser?.role) {
             localStorage.removeItem('user');
           } else {
-            const account: User = {
-              ...parsedUser,
-              role: currentUser.role,
-              isActive: currentUser.isActive,
-            };
-            setUser(account);
-            localStorage.setItem('user', JSON.stringify(account));
+            // Refresca rol/estado por si un super admin los cambió en otra sesión.
+            const currentUser = userService.getUserById(parsedUser.id);
+            if (!currentUser || currentUser.isActive === false) {
+              localStorage.removeItem('user');
+            } else {
+              const account: User = {
+                ...parsedUser,
+                role: currentUser.role,
+                isActive: currentUser.isActive,
+              };
+              setUser(account);
+              localStorage.setItem('user', JSON.stringify(account));
+            }
           }
+        } catch {
+          localStorage.removeItem('user');
         }
-      } catch {
-        localStorage.removeItem('user');
       }
-    }
-    setIsLoading(false);
+
+      if (!cancelled) setIsLoading(false);
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const login = async (email: string, password: string): Promise<User | null> => {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedPassword = password.trim();
+
+    if (isApiEnabled()) {
+      try {
+        const data = await apiRequest<AuthResponse>('/auth/login', {
+          method: 'POST',
+          body: { email: normalizedEmail, password: normalizedPassword },
+        });
+        const account = readAuthUser(data);
+        if (!account.id || account.isActive === false) return null;
+        persistSession(account, data?.token);
+        return account;
+      } catch {
+        return null;
+      }
+    }
 
     // Las cuentas demo se resuelven por correo, no por ID, para que las
     // credenciales publicadas sigan funcionando aunque el localStorage cambie.
@@ -101,8 +196,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createdAt: new Date().toISOString(),
         isActive: true,
       };
-      setUser(superAdminUser);
-      localStorage.setItem('user', JSON.stringify(superAdminUser));
+      persistSession(superAdminUser);
       return superAdminUser;
     }
 
@@ -110,9 +204,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const account = userService.restoreDemoUser(normalizedEmail);
     if (!account) return null;
 
-    setUser(account);
-    localStorage.setItem('user', JSON.stringify(account));
+    persistSession(account);
     return account;
+  };
+
+  const register = async (input: RegisterInput): Promise<AuthResult> => {
+    const email = input.email.trim().toLowerCase();
+
+    if (isApiEnabled()) {
+      try {
+        const data = await apiRequest<AuthResponse>('/auth/register', {
+          method: 'POST',
+          body: {
+            firstName: input.firstName.trim(),
+            lastName: input.lastName.trim(),
+            email,
+            password: input.password,
+            role: 'student',
+          },
+        });
+        const account = readAuthUser(data);
+        persistSession(account, data?.token);
+        return { ok: true, user: account };
+      } catch (error) {
+        const message =
+          error instanceof ApiError
+            ? error.message
+            : error instanceof Error
+            ? error.message
+            : 'No se pudo crear la cuenta.';
+        return { ok: false, error: message };
+      }
+    }
+
+    if (userService.getUserByEmail(email)) {
+      return { ok: false, error: 'Ya existe una cuenta con ese correo.' };
+    }
+
+    const account = await userService.createUser({
+      email,
+      firstName: input.firstName.trim(),
+      lastName: input.lastName.trim(),
+      role: 'student',
+      isActive: true,
+    });
+    persistSession(account);
+    return { ok: true, user: account };
   };
 
   const loginWithGoogle = async (): Promise<GoogleLoginResult> => {
@@ -126,6 +263,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const profile = await googleSignIn();
+
+      if (isApiEnabled()) {
+        // El backend no valida tokens de Firebase: se registra una cuenta
+        // local en D1 con una contraseña aleatoria. Si el correo ya existe,
+        // se pide iniciar sesión con la contraseña habitual.
+        try {
+          const data = await apiRequest<AuthResponse>('/auth/register', {
+            method: 'POST',
+            body: {
+              firstName: profile.firstName,
+              lastName: profile.lastName,
+              email: profile.email,
+              password: generatePassword(),
+              role: 'student',
+            },
+          });
+          const account = readAuthUser(data);
+          persistSession(account, data?.token);
+          return { ok: true, user: account };
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            return {
+              ok: false,
+              error:
+                'Ese correo ya tiene una cuenta. Inicia sesión con tu correo y contraseña.',
+            };
+          }
+          throw error;
+        }
+      }
 
       // Si ya existe una cuenta con ese correo se reutiliza (conserva rol y progreso);
       // si no, se crea una cuenta nueva con rol de alumno.
@@ -142,7 +309,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const userAccount: User = existing
         ? { ...existing, avatar: profile.avatar || existing.avatar }
-        : userService.createUser({
+        : await userService.createUser({
             email: profile.email,
             firstName: profile.firstName,
             lastName: profile.lastName,
@@ -150,8 +317,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             role: 'student',
           });
 
-      setUser(userAccount);
-      localStorage.setItem('user', JSON.stringify(userAccount));
+      persistSession(userAccount);
       return { ok: true, user: userAccount };
     } catch (error) {
       return { ok: false, error: describeFirebaseError(error) };
@@ -161,6 +327,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     setUser(null);
     localStorage.removeItem('user');
+    localStorage.removeItem('authToken');
     // Cierra también la sesión de Google en Firebase (silencioso)
     googleSignOut().catch(() => undefined);
   };
@@ -170,6 +337,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{ 
         user, 
         login, 
+        register,
         loginWithGoogle, 
         logout, 
         isAuthenticated: !!user, 

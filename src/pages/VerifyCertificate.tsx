@@ -99,11 +99,30 @@ const VerifyCertificate: React.FC = () => {
       return;
     }
 
-    const found = certificateService.findByFolio(folioFromUrl) || null;
-    setFolioInput(folioFromUrl);
-    setSearchedFolio(folioFromUrl);
-    setCertificate(found);
-    setNotFound(!found);
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const found = (await certificateService.findByFolio(folioFromUrl)) || null;
+        if (cancelled) return;
+        setFolioInput(folioFromUrl);
+        setSearchedFolio(folioFromUrl);
+        setCertificate(found);
+        setNotFound(!found);
+      } catch {
+        if (cancelled) return;
+        setFolioInput(folioFromUrl);
+        setSearchedFolio(folioFromUrl);
+        setCertificate(null);
+        setNotFound(true);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
   }, [folioFromUrl]);
 
   const handleSubmit = (event: React.FormEvent) => {

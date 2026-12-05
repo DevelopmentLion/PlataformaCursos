@@ -1,6 +1,14 @@
 import { jsPDF } from 'jspdf';
 import qrcode from 'qrcode-generator';
 import { CertificateRecord, IssueCertificateInput } from '../types/certificate';
+import {
+  ApiError,
+  apiRequest,
+  buildQuery,
+  isApiEnabled,
+  readField,
+  toId,
+} from './apiClient';
 
 export interface CertificateData {
   /** Nombre completo del alumno tal como aparecerá en la constancia */
@@ -118,31 +126,76 @@ const mockCertificates: CertificateRecord[] = [
   },
 ];
 
+const optionalId = (value: unknown): string | undefined =>
+  value === undefined || value === null || value === '' ? undefined : toId(value);
+
+/** Normaliza una respuesta del backend o un registro local al tipo CertificateRecord. */
+export const normalizeCertificate = (raw: unknown): CertificateRecord => {
+  const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const contenido =
+    readField<unknown[]>(item, 'contenidoTematico') ??
+    readField<unknown[]>(item, 'contenido_tematico');
+
+  return {
+    id: toId(readField(item, 'id')),
+    folio: String(readField(item, 'folio', 'codigo') ?? ''),
+    inscripcionId: optionalId(readField(item, 'inscripcionId', 'inscripcion_id')),
+    usuarioId: optionalId(readField(item, 'usuarioId', 'usuario_id')),
+    nombreCompleto: String(readField(item, 'nombreCompleto', 'nombre_completo') ?? ''),
+    cursoTitulo: String(readField(item, 'cursoTitulo', 'curso_titulo') ?? ''),
+    cursoId: toId(readField(item, 'cursoId', 'curso_id')),
+    duracion: String(readField(item, 'duracion') ?? 'No especificada'),
+    modalidad: String(readField(item, 'modalidad') ?? 'En línea'),
+    facilitador: String(readField(item, 'facilitador') ?? 'Por asignar'),
+    contenidoTematico: Array.isArray(contenido)
+      ? contenido.map((tema) => String(tema))
+      : [],
+    fechaEmision: String(
+      readField(item, 'fechaEmision', 'fecha_emision') ?? nowIso(),
+    ),
+    url: readField<string>(item, 'url') ?? undefined,
+  };
+};
+
 const leerCertificados = (): CertificateRecord[] => {
   const stored = localStorage.getItem(CERTIFICATES_STORAGE_KEY);
-  if (!stored) {
-    localStorage.setItem(CERTIFICATES_STORAGE_KEY, JSON.stringify(mockCertificates));
-    return mockCertificates.map((certificado) => ({ ...certificado }));
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed)) return parsed.map(normalizeCertificate);
+    } catch {
+      // Si el contenido local está corrupto, se continúa con los valores por defecto.
+    }
   }
 
-  try {
-    const parsed = JSON.parse(stored);
-    return Array.isArray(parsed) ? (parsed as CertificateRecord[]) : [];
-  } catch {
-    return [];
-  }
+  // En modo API los datos reales vienen del backend; no se deben sembrar mocks.
+  if (isApiEnabled()) return [];
+
+  localStorage.setItem(CERTIFICATES_STORAGE_KEY, JSON.stringify(mockCertificates));
+  return mockCertificates.map((certificado) => ({ ...certificado }));
 };
 
 const guardarCertificados = (certificados: CertificateRecord[]): void => {
   localStorage.setItem(CERTIFICATES_STORAGE_KEY, JSON.stringify(certificados));
 };
 
+const upsertCertificado = (certificado: CertificateRecord): void => {
+  const certificados = leerCertificados();
+  const index = certificados.findIndex((item) => item.id === certificado.id);
+  if (index >= 0) {
+    certificados[index] = certificado;
+  } else {
+    certificados.push(certificado);
+  }
+  guardarCertificados(certificados);
+};
+
 /**
  * Servicio de constancias.
  *
- * La emisión guarda una fotografía del curso y del alumno en localStorage,
- * y el verificador público consulta esa misma base local. Cuando exista un
- * backend, esta es la capa que debe sustituirse por las peticiones HTTP.
+ * - Con `REACT_APP_API_URL` definido, la emisión se registra en D1 y la
+ *   verificación pública consulta el backend sin necesidad de sesión.
+ * - Sin API, se conserva el respaldo en localStorage con datos demo.
  */
 export const certificateService = {
   getAll: (): CertificateRecord[] =>
@@ -150,16 +203,80 @@ export const certificateService = {
       (a, b) => new Date(b.fechaEmision).getTime() - new Date(a.fechaEmision).getTime(),
     ),
 
-  findByFolio: (folio: string): CertificateRecord | undefined => {
+  /** Reemplaza la caché local con las constancias del backend. */
+  refreshFromApi: async (): Promise<CertificateRecord[]> => {
+    if (!isApiEnabled()) return leerCertificados();
+
+    const collected: CertificateRecord[] = [];
+    const pageSize = 100;
+    let offset = 0;
+
+    for (let guard = 0; guard < 100; guard += 1) {
+      const data = await apiRequest<unknown[]>(
+        `/certificados${buildQuery({ limit: pageSize, offset })}`,
+      );
+      const page = Array.isArray(data) ? data.map(normalizeCertificate) : [];
+      collected.push(...page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    guardarCertificados(collected);
+    return collected;
+  },
+
+  findByFolio: async (folio: string): Promise<CertificateRecord | undefined> => {
     const normalized = normalizeFolio(folio);
     if (!normalized) return undefined;
+
+    if (isApiEnabled()) {
+      try {
+        const found = await apiRequest<unknown>(
+          `/certificados/verificar/${encodeURIComponent(normalized)}`,
+        );
+        const record = normalizeCertificate(found);
+        upsertCertificado(record);
+        return record;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return undefined;
+        throw error;
+      }
+    }
 
     return leerCertificados().find(
       (certificado) => normalizeFolio(certificado.folio) === normalized,
     );
   },
 
-  issue: (input: IssueCertificateInput): CertificateRecord => {
+  issue: async (input: IssueCertificateInput): Promise<CertificateRecord> => {
+    if (isApiEnabled()) {
+      const body: Record<string, unknown> = {
+        nombreCompleto: input.nombreCompleto,
+        cursoTitulo: input.cursoTitulo,
+        cursoId: input.cursoId,
+      };
+
+      if (input.inscripcionId) body.inscripcionId = input.inscripcionId;
+      if (input.usuarioId) body.usuarioId = input.usuarioId;
+      if (input.folio) body.folio = normalizeFolio(input.folio);
+      if (input.duracion) body.duracion = input.duracion;
+      if (input.modalidad) body.modalidad = input.modalidad;
+      if (input.facilitador) body.facilitador = input.facilitador;
+      // Si va vacío, el backend toma las secciones reales del curso.
+      if (input.contenidoTematico && input.contenidoTematico.length > 0) {
+        body.contenidoTematico = input.contenidoTematico;
+      }
+      if (input.url) body.url = input.url;
+
+      const created = await apiRequest<unknown>('/certificados', {
+        method: 'POST',
+        body,
+      });
+      const normalized = normalizeCertificate(created);
+      upsertCertificado(normalized);
+      return normalized;
+    }
+
     const certificados = leerCertificados();
     const folioSolicitado = input.folio ? normalizeFolio(input.folio) : '';
 
@@ -241,7 +358,7 @@ const buildQrDataUrl = (payload: string): string => {
  * Genera y descarga la constancia de terminación en PDF (A4 horizontal),
  * con estilo de diploma académico formal: marfil, azul marino y dorado.
  */
-export const generateCertificatePdf = ({
+export const generateCertificatePdf = async ({
   fullName,
   courseTitle,
   courseId,
@@ -254,8 +371,8 @@ export const generateCertificatePdf = ({
   usuarioId,
   folio: requestedFolio,
   verificationUrl,
-}: CertificateData): CertificateRecord => {
-  const certificate = certificateService.issue({
+}: CertificateData): Promise<CertificateRecord> => {
+  const certificate = await certificateService.issue({
     folio: requestedFolio,
     inscripcionId,
     usuarioId,

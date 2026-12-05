@@ -77,18 +77,18 @@ const SuperAdminDashboard: React.FC = () => {
     setDeleteDialog({ open: true, type, id, name });
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (deleteDialog.type === 'course') {
-      courseService.deleteCourse(deleteDialog.id);
+      await courseService.deleteCourse(deleteDialog.id);
     } else {
-      userService.deleteUser(deleteDialog.id);
+      await userService.deleteUser(deleteDialog.id);
     }
     setDeleteDialog({ open: false, type: 'course', id: '', name: '' });
     setUsersRevision((revision) => revision + 1);
   };
 
-  const handleToggleUserStatus = (userId: string) => {
-    userService.toggleUserStatus(userId);
+  const handleToggleUserStatus = async (userId: string) => {
+    await userService.toggleUserStatus(userId);
     setUsersRevision((revision) => revision + 1);
   };
 
@@ -116,11 +116,11 @@ const SuperAdminDashboard: React.FC = () => {
     }
   };
 
-  const confirmRoleChange = () => {
+  const confirmRoleChange = async () => {
     if (roleDialog.type === 'instructor') {
-      userService.assignInstructorRole(roleDialog.id);
+      await userService.assignInstructorRole(roleDialog.id);
     } else {
-      userService.assignStudentRole(roleDialog.id);
+      await userService.assignStudentRole(roleDialog.id);
     }
     setRoleDialog({ open: false, type: 'instructor', id: '', name: '' });
     setUsersRevision((revision) => revision + 1);

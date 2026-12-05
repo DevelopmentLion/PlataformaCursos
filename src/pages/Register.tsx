@@ -7,7 +7,7 @@ import GoogleIcon from '../components/GoogleIcon';
 
 const Register: React.FC = () => {
   const navigate = useNavigate();
-  const { loginWithGoogle } = useAuth();
+  const { register, loginWithGoogle } = useAuth();
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -26,7 +26,7 @@ const Register: React.FC = () => {
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -50,12 +50,19 @@ const Register: React.FC = () => {
       return;
     }
 
-    // Simulación de registro
-    console.log('Register attempt:', formData);
-    // Aquí iría la lógica de registro real
-    
-    // Redirigir al login después del registro exitoso
-    navigate('/login');
+    const result = await register({
+      firstName: formData.firstName,
+      lastName: formData.lastName,
+      email: formData.email,
+      password: formData.password,
+    });
+
+    if (!result.ok || !result.user) {
+      setError(result.error || 'No se pudo crear la cuenta.');
+      return;
+    }
+
+    navigate(getDashboardPath(result.user.role), { replace: true });
   };
 
   const handleGoogleRegister = async () => {
