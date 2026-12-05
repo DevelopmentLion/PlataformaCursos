@@ -42,6 +42,8 @@ export interface GoogleProfile {
   firstName: string;
   lastName: string;
   avatar?: string;
+  /** ID token firmado por Firebase; el backend lo verifica antes de crear la sesión. */
+  idToken: string;
 }
 
 /**
@@ -58,6 +60,7 @@ export const googleSignIn = async (): Promise<GoogleProfile> => {
   const nameParts = (displayName || '').trim().split(/\s+/);
   const firstName = nameParts[0] || safeEmail.split('@')[0] || 'Alumno';
   const lastName = nameParts.slice(1).join(' ') || 'Google';
+  const idToken = await result.user.getIdToken();
 
   return {
     id: uid,
@@ -65,6 +68,7 @@ export const googleSignIn = async (): Promise<GoogleProfile> => {
     firstName,
     lastName,
     avatar: photoURL || undefined,
+    idToken,
   };
 };
 

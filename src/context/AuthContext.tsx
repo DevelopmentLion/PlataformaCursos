@@ -66,10 +66,6 @@ export const useAuth = () => {
   return context;
 };
 
-/** Contraseña aleatoria para cuentas creadas desde Google. */
-const generatePassword = (): string =>
-  `edu-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-
 /** Normaliza la respuesta de autenticación del backend. */
 const readAuthUser = (data: AuthResponse | unknown): User => {
   const payload = (data ?? {}) as AuthResponse & Record<string, unknown>;
@@ -265,33 +261,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const profile = await googleSignIn();
 
       if (isApiEnabled()) {
-        // El backend no valida tokens de Firebase: se registra una cuenta
-        // local en D1 con una contraseña aleatoria. Si el correo ya existe,
-        // se pide iniciar sesión con la contraseña habitual.
-        try {
-          const data = await apiRequest<AuthResponse>('/auth/register', {
-            method: 'POST',
-            body: {
-              firstName: profile.firstName,
-              lastName: profile.lastName,
-              email: profile.email,
-              password: generatePassword(),
-              role: 'student',
-            },
-          });
-          const account = readAuthUser(data);
-          persistSession(account, data?.token);
-          return { ok: true, user: account };
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 409) {
-            return {
-              ok: false,
-              error:
-                'Ese correo ya tiene una cuenta. Inicia sesión con tu correo y contraseña.',
-            };
-          }
-          throw error;
+        // El backend verifica el ID token de Firebase y emite el JWT de EDUNOVA.
+        // La cuenta se crea en D1 la primera vez o se reutiliza si el correo ya existe.
+        const data = await apiRequest<AuthResponse>('/auth/google', {
+          method: 'POST',
+          body: {
+            idToken: profile.idToken,
+          },
+        });
+        const account = readAuthUser(data);
+        if (!account.id || account.isActive === false) {
+          return {
+            ok: false,
+            error:
+              'Tu cuenta está desactivada. Contacta al administrador de la plataforma.',
+          };
         }
+        persistSession(account, data?.token);
+        return { ok: true, user: account };
       }
 
       // Si ya existe una cuenta con ese correo se reutiliza (conserva rol y progreso);
@@ -320,6 +307,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       persistSession(userAccount);
       return { ok: true, user: userAccount };
     } catch (error) {
+      if (error instanceof ApiError) {
+        return { ok: false, error: error.message };
+      }
       return { ok: false, error: describeFirebaseError(error) };
     }
   };

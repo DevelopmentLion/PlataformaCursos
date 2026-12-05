@@ -1,0 +1,11 @@
+# Configuración del frontend EDUNOVA en Cloudflare Workers.
+# El Worker publica el build de React como assets estáticos y usa un
+# fallback de SPA para que rutas como /login o /verificar-certificado
+# sirvan index.html (React Router, BrowserRouter) en lugar de 404.
+
+name = "plataformacursos"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./build"
+not_found_handling = "single-page-application"
