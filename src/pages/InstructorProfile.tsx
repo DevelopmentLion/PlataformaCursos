@@ -13,6 +13,10 @@ import {
   CardContent,
   Alert,
   CircularProgress,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
 } from '@mui/material';
 import {
   Edit,
@@ -25,6 +29,8 @@ import {
   Link,
   Phone,
   PhotoCamera,
+  Casino,
+  Check,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -114,6 +120,35 @@ const resizeImageToDataUrl = (file: File): Promise<string> =>
     image.src = objectUrl;
   });
 
+/** Estilos de DiceBear disponibles en el selector. */
+const DICEBEAR_STYLES = [
+  { value: 'adventurer', label: 'Adventurer' },
+  { value: 'avataaars', label: 'Avataaars' },
+  { value: 'bottts', label: 'Bottts (robots)' },
+  { value: 'fun-emoji', label: 'Fun Emoji' },
+  { value: 'initials', label: 'Iniciales' },
+  { value: 'lorelei', label: 'Lorelei' },
+  { value: 'micah', label: 'Micah' },
+  { value: 'miniavs', label: 'Miniavs' },
+  { value: 'notionists', label: 'Notionists' },
+  { value: 'personas', label: 'Personas' },
+  { value: 'pixel-art', label: 'Pixel Art' },
+  { value: 'thumbs', label: 'Thumbs' },
+];
+
+/** Construye la URL pública del avatar de DiceBear. */
+const buildDicebearUrl = (style: string, seed: string): string => {
+  const safeSeed = seed.trim() || 'EDUNOVA';
+  return `https://api.dicebear.com/9.x/${style}/svg?seed=${encodeURIComponent(safeSeed)}`;
+};
+
+const randomSeed = (): string => Math.random().toString(36).slice(2, 10);
+
+const defaultDicebearSeed = (user: User | null): string =>
+  `${user?.firstName || ''} ${user?.lastName || ''}`.trim() ||
+  user?.email ||
+  'EDUNOVA';
+
 const InstructorProfile: React.FC = () => {
   const navigate = useNavigate();
   const { user, updateProfile } = useAuth();
@@ -122,6 +157,8 @@ const InstructorProfile: React.FC = () => {
   const [avatar, setAvatar] = useState(user?.avatar || '');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [dicebearStyle, setDicebearStyle] = useState('adventurer');
+  const [dicebearSeed, setDicebearSeed] = useState(() => defaultDicebearSeed(user));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Mantiene el formulario sincronizado cuando la sesión termina de cargar.
@@ -129,12 +166,14 @@ const InstructorProfile: React.FC = () => {
     if (!isEditing) {
       setFormData(buildForm(user));
       setAvatar(user?.avatar || '');
+      setDicebearSeed(defaultDicebearSeed(user));
     }
   }, [user, isEditing]);
 
   const startEditing = () => {
     setFormData(buildForm(user));
     setAvatar(user?.avatar || '');
+    setDicebearSeed(defaultDicebearSeed(user));
     setFeedback(null);
     setIsEditing(true);
   };
@@ -436,6 +475,91 @@ const InstructorProfile: React.FC = () => {
                   },
                 }}
               />
+
+              <Box
+                sx={{
+                  mt: 3,
+                  p: 3,
+                  borderRadius: 2,
+                  border: '1px dashed #333',
+                  backgroundColor: '#111',
+                }}
+              >
+                <Typography variant="subtitle1" sx={{ fontWeight: 'bold', color: '#00FF00', mb: 0.5 }}>
+                  O genera un avatar con DiceBear
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Elige un estilo y una semilla; se guardará como URL ligera (sin subir archivos).
+                </Typography>
+
+                <Box
+                  sx={{
+                    display: 'flex',
+                    gap: 3,
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <Avatar
+                    src={buildDicebearUrl(dicebearStyle, dicebearSeed)}
+                    sx={{ width: 96, height: 96, backgroundColor: '#222', border: '2px solid #00FF00' }}
+                  />
+                  <Box sx={{ flex: 1, minWidth: 240 }}>
+                    <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+                      <InputLabel id="dicebear-style-label">Estilo</InputLabel>
+                      <Select
+                        labelId="dicebear-style-label"
+                        label="Estilo"
+                        value={dicebearStyle}
+                        onChange={(e) => setDicebearStyle(e.target.value)}
+                      >
+                        {DICEBEAR_STYLES.map((style) => (
+                          <MenuItem key={style.value} value={style.value}>
+                            {style.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      <TextField
+                        size="small"
+                        label="Semilla"
+                        value={dicebearSeed}
+                        onChange={(e) => setDicebearSeed(e.target.value)}
+                        placeholder="Ej: EDUNOVA"
+                        sx={{ flex: 1, minWidth: 160 }}
+                      />
+                      <Button
+                        variant="outlined"
+                        startIcon={<Casino />}
+                        onClick={() => setDicebearSeed(randomSeed())}
+                        sx={{ borderColor: '#333', color: '#FFFFFF' }}
+                      >
+                        Aleatorio
+                      </Button>
+                    </Box>
+                  </Box>
+                </Box>
+
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 2, flexWrap: 'wrap' }}>
+                  <Button
+                    variant="contained"
+                    startIcon={<Check />}
+                    onClick={() => setAvatar(buildDicebearUrl(dicebearStyle, dicebearSeed))}
+                    sx={{ backgroundColor: '#00E5FF', color: '#000000', fontWeight: 'bold' }}
+                  >
+                    Usar este avatar
+                  </Button>
+                  {avatar === buildDicebearUrl(dicebearStyle, dicebearSeed) && (
+                    <Chip
+                      label="Avatar DiceBear seleccionado"
+                      size="small"
+                      sx={{ backgroundColor: '#00E5FF', color: '#000000', fontWeight: 'bold' }}
+                    />
+                  )}
+                </Box>
+              </Box>
             </Box>
           )}
 
