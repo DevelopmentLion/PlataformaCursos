@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Container,
   Box,
@@ -11,56 +11,206 @@ import {
   Chip,
   Card,
   CardContent,
+  Alert,
+  CircularProgress,
 } from '@mui/material';
-import { Edit, Save, ArrowBack, School, Work, Language, LocationOn, Link, Phone } from '@mui/icons-material';
+import {
+  Edit,
+  Save,
+  ArrowBack,
+  School,
+  Work,
+  Language,
+  LocationOn,
+  Link,
+  Phone,
+  PhotoCamera,
+} from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { User } from '../types/user';
+
+interface ProfileForm {
+  firstName: string;
+  lastName: string;
+  email: string;
+  bio: string;
+  academicTitle: string;
+  specialization: string;
+  institution: string;
+  degree: string;
+  experience: string;
+  linkedin: string;
+  website: string;
+  phone: string;
+  location: string;
+  languages: string;
+}
+
+const buildForm = (user: User | null): ProfileForm => ({
+  firstName: user?.firstName || '',
+  lastName: user?.lastName || '',
+  email: user?.email || '',
+  bio: user?.bio || '',
+  academicTitle: user?.academicTitle || '',
+  specialization: user?.specialization || '',
+  institution: user?.institution || '',
+  degree: user?.degree || '',
+  experience: user?.experience || '',
+  linkedin: user?.linkedin || '',
+  website: user?.website || '',
+  phone: user?.phone || '',
+  location: user?.location || '',
+  languages: (user?.languages ?? []).join(', '),
+});
+
+/**
+ * Lee la imagen elegida, la reduce a 256×256 como máximo y la convierte a
+ * JPEG en base64. Así el avatar pesa pocos KB y se puede guardar como URL
+ * en el mismo campo `avatar` que ya usa el backend.
+ */
+const resizeImageToDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Selecciona un archivo de imagen (JPG, PNG, etc.).'));
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      reject(new Error('La imagen no debe superar los 5 MB.'));
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    const image = new Image();
+
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+
+      const maxSize = 256;
+      const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+      const width = Math.max(1, Math.round(image.width * scale));
+      const height = Math.max(1, Math.round(image.height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+
+      const context = canvas.getContext('2d');
+      if (!context) {
+        reject(new Error('No se pudo procesar la imagen.'));
+        return;
+      }
+
+      context.drawImage(image, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('No se pudo leer la imagen seleccionada.'));
+    };
+
+    image.src = objectUrl;
+  });
 
 const InstructorProfile: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, updateProfile } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
-  const [formData, setFormData] = useState({
-    firstName: user?.firstName || '',
-    lastName: user?.lastName || '',
-    email: user?.email || '',
-    bio: user?.bio || '',
-    academicTitle: '',
-    specialization: '',
-    institution: '',
-    degree: '',
-    experience: '',
-    linkedin: '',
-    website: '',
-    phone: '',
-    location: '',
-    languages: '',
-  });
+  const [formData, setFormData] = useState<ProfileForm>(() => buildForm(user));
+  const [avatar, setAvatar] = useState(user?.avatar || '');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSave = () => {
-    setIsEditing(false);
-    // Aquí guardarías los datos en el contexto o localStorage
+  // Mantiene el formulario sincronizado cuando la sesión termina de cargar.
+  useEffect(() => {
+    if (!isEditing) {
+      setFormData(buildForm(user));
+      setAvatar(user?.avatar || '');
+    }
+  }, [user, isEditing]);
+
+  const startEditing = () => {
+    setFormData(buildForm(user));
+    setAvatar(user?.avatar || '');
+    setFeedback(null);
+    setIsEditing(true);
+  };
+
+  const handlePhotoSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setAvatar(dataUrl);
+      setFeedback(null);
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'No se pudo cargar la imagen.',
+      });
+    }
+  };
+
+  const handleSave = async () => {
+    if (!user) return;
+
+    setSaving(true);
+    setFeedback(null);
+
+    try {
+      const languages = formData.languages
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+
+      const updates: Partial<User> = {
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+        bio: formData.bio.trim(),
+        academicTitle: formData.academicTitle.trim(),
+        specialization: formData.specialization.trim(),
+        institution: formData.institution.trim(),
+        degree: formData.degree.trim(),
+        experience: formData.experience.trim(),
+        linkedin: formData.linkedin.trim(),
+        website: formData.website.trim(),
+        phone: formData.phone.trim(),
+        location: formData.location.trim(),
+        languages,
+      };
+
+      if (avatar.trim()) updates.avatar = avatar.trim();
+
+      const updated = await updateProfile(updates);
+      if (!updated) throw new Error('No se pudo guardar el perfil.');
+
+      setIsEditing(false);
+      setFeedback({ type: 'success', message: 'Perfil actualizado correctamente.' });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'No se pudo guardar el perfil.',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCancel = () => {
     setIsEditing(false);
-    setFormData({
-      firstName: user?.firstName || '',
-      lastName: user?.lastName || '',
-      email: user?.email || '',
-      bio: user?.bio || '',
-      academicTitle: '',
-      specialization: '',
-      institution: '',
-      degree: '',
-      experience: '',
-      linkedin: '',
-      website: '',
-      phone: '',
-      location: '',
-      languages: '',
-    });
+    setFormData(buildForm(user));
+    setAvatar(user?.avatar || '');
+    setFeedback(null);
   };
+
+  const isUploadedPhoto = avatar.startsWith('data:');
+  const initials = `${user?.firstName?.charAt(0) || ''}${user?.lastName?.charAt(0) || ''}`;
 
   return (
     <Container maxWidth="lg" sx={{ py: 6 }}>
@@ -76,29 +226,63 @@ const InstructorProfile: React.FC = () => {
         Perfil del Instructor
       </Typography>
 
+      {feedback && (
+        <Alert
+          severity={feedback.type}
+          sx={{ mb: 3 }}
+          onClose={() => setFeedback(null)}
+        >
+          {feedback.message}
+        </Alert>
+      )}
+
       <Paper elevation={2} sx={{ p: 4, mb: 4, backgroundColor: '#1A1A1A', border: '1px solid #333' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 4, mb: 4 }}>
-          <Avatar
-            src={user?.avatar}
-            sx={{ width: 120, height: 120, border: '3px solid #00FF00' }}
-          >
-            {user?.firstName.charAt(0)}{user?.lastName.charAt(0)}
-          </Avatar>
-          <Box sx={{ flex: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 4, mb: 4, flexWrap: 'wrap' }}>
+          <Box sx={{ textAlign: 'center' }}>
+            <Avatar
+              src={avatar}
+              sx={{ width: 120, height: 120, border: '3px solid #00FF00' }}
+            >
+              {initials}
+            </Avatar>
+            {isEditing && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handlePhotoSelected}
+                />
+                <Button
+                  size="small"
+                  startIcon={<PhotoCamera />}
+                  onClick={() => fileInputRef.current?.click()}
+                  sx={{ mt: 1.5, color: '#00FF00', fontWeight: 'bold' }}
+                >
+                  Subir foto
+                </Button>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  JPG o PNG · se ajusta a 256×256
+                </Typography>
+              </>
+            )}
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 220 }}>
             <Typography variant="h5" sx={{ fontWeight: 'bold', color: '#FFFFFF', mb: 1 }}>
               {user?.firstName} {user?.lastName}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               {user?.email}
             </Typography>
-            <Chip icon={<School />} label={`${user?.coursesCount || 0} Cursos`} size="small" sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }} />
+            <Chip icon={<School />} label={`${user?.coursesCount || 0} Cursos`} size="small" sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold', mr: 1 }} />
             <Chip icon={<Work />} label={`${user?.studentsCount || 0} Estudiantes`} size="small" sx={{ backgroundColor: '#00E5FF', color: '#000000', fontWeight: 'bold' }} />
           </Box>
           {!isEditing && (
             <Button
               variant="contained"
               startIcon={<Edit />}
-              onClick={() => setIsEditing(true)}
+              onClick={startEditing}
               sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }}
             >
               Editar Perfil
@@ -230,6 +414,31 @@ const InstructorProfile: React.FC = () => {
             />
           </Box>
 
+          {isEditing && (
+            <Box sx={{ gridColumn: '1 / -1' }}>
+              <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3, color: '#00E5FF' }}>
+                Foto de perfil
+              </Typography>
+              <TextField
+                fullWidth
+                label="O pega una URL de imagen"
+                value={isUploadedPhoto ? '' : avatar}
+                onChange={(e) => setAvatar(e.target.value)}
+                placeholder="https://ejemplo.com/mi-foto.jpg"
+                helperText={
+                  isUploadedPhoto
+                    ? 'Imagen cargada desde tu equipo. Si pegas una URL, reemplazará la foto actual.'
+                    : 'Puedes subir un archivo con el botón "Subir foto" o pegar un enlace.'
+                }
+                slotProps={{
+                  input: {
+                    startAdornment: <Link fontSize="small" sx={{ color: '#00FF00' }} />,
+                  },
+                }}
+              />
+            </Box>
+          )}
+
           <Box sx={{ gridColumn: '1 / -1' }}>
             <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3, color: '#00E5FF' }}>
               Bio Profesional
@@ -277,11 +486,17 @@ const InstructorProfile: React.FC = () => {
           <Box sx={{ gridColumn: '1 / -1' }}>
             {isEditing && (
               <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-                <Button onClick={handleCancel} variant="outlined" sx={{ borderColor: '#333', color: '#FFFFFF' }}>
+                <Button onClick={handleCancel} variant="outlined" disabled={saving} sx={{ borderColor: '#333', color: '#FFFFFF' }}>
                   Cancelar
                 </Button>
-                <Button onClick={handleSave} variant="contained" startIcon={<Save />} sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }}>
-                  Guardar Cambios
+                <Button
+                  onClick={handleSave}
+                  variant="contained"
+                  startIcon={saving ? <CircularProgress size={18} sx={{ color: '#000000' }} /> : <Save />}
+                  disabled={saving}
+                  sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold' }}
+                >
+                  {saving ? 'Guardando...' : 'Guardar Cambios'}
                 </Button>
               </Box>
             )}

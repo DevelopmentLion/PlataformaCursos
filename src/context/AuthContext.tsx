@@ -47,6 +47,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<User | null>;
   register: (input: RegisterInput) => Promise<AuthResult>;
   loginWithGoogle: () => Promise<GoogleLoginResult>;
+  updateProfile: (updates: Partial<User>) => Promise<User | null>;
   logout: () => void;
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -314,6 +315,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  /** Actualiza el perfil del usuario actual y refresca la sesión. */
+  const updateProfile = async (updates: Partial<User>): Promise<User | null> => {
+    if (!user) return null;
+
+    const updated = await userService.updateUser(user.id, updates);
+    if (!updated) return null;
+
+    // Conserva campos de sesión que la respuesta del backend no devuelve.
+    const merged: User = { ...user, ...updated };
+    persistSession(merged);
+    return merged;
+  };
+
   const logout = () => {
     setUser(null);
     localStorage.removeItem('user');
@@ -329,6 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login, 
         register,
         loginWithGoogle, 
+        updateProfile,
         logout, 
         isAuthenticated: !!user, 
         isLoading,
