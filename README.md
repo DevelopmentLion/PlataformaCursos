@@ -44,3 +44,36 @@ You don’t have to ever use `eject`. The curated feature set is suitable for sm
 You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
 
 To learn React, check out the [React documentation](https://reactjs.org/).
+
+## Despliegue en Cloudflare (Worker `plataformacursos`)
+
+El Worker publica el contenido de `build/` como assets estáticos. El push a
+GitHub dispara un deploy automático que **no compila** el proyecto, por lo que
+`build/` (incluido `index.html`) debe estar versionado en el repositorio.
+
+Para evitar publicar un sitio sin `index.html` (404), el repo incluye el hook
+`.githooks/pre-commit`, que recompila y agrega `build/` automáticamente antes
+de cada commit cuando hay cambios en `src/`, `public/`, `package.json` o `.env`.
+
+Activación (se hace sola con `npm install` gracias a `postinstall`; si no):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Flujo normal:
+
+```bash
+git add .
+git commit -m "mi cambio"   # el hook compila y agrega build/
+git push                    # el deploy automático ya recibe index.html
+```
+
+Comando manual de despliegue (compila y publica):
+
+```bash
+npm run deploy
+```
+
+Los mapas de build (`build/**/*.map`) están en `.gitignore` para no inflar el
+repositorio.

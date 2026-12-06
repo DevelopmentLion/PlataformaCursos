@@ -1,0 +1,35 @@
+#!/bin/sh
+# =====================================================================
+# Hook pre-commit de EDUNOVA
+# =====================================================================
+# El Worker `plataformacursos` se redespliega automáticamente en cada
+# push a GitHub, pero ese deploy NO ejecuta `npm run build`. Por eso el
+# repositorio debe contener el build compilado (incluido index.html).
+#
+# Este hook recompila y agrega `build/` al commit cada vez que se toca
+# código o configuración que afecta al bundle. Si el build falla, el
+# commit se cancela para evitar publicar un sitio roto.
+#
+# Activar en un clon nuevo:
+#   git config core.hooksPath .githooks
+# =====================================================================
+set -e
+
+# Solo recompila si el commit toca archivos que afectan al bundle.
+if [ "$FORCE_BUILD" != "1" ]; then
+  CHANGED=$(git diff --cached --name-only)
+  if ! printf '%s\n' "$CHANGED" | grep -qE '^(src/|public/|package\.json|package-lock\.json|\.env|\.env\.production)'; then
+    exit 0
+  fi
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "pre-commit: npm no está disponible; se omite el build." >&2
+  exit 0
+fi
+
+echo "pre-commit: generando build de producción (CI=false npm run build)..."
+CI=false npm run build
+
+echo "pre-commit: agregando build/ al commit..."
+git add -A build

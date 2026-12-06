@@ -1,0 +1,6 @@
+# Mapas de build: no se necesitan en producción ni se despliegan.
+# Se excluyen para no inflar el repositorio.
+build/**/*.map
+
+# Estado local de Wrangler.
+.wrangler/

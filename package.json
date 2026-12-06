@@ -29,7 +29,9 @@
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
-    "eject": "react-scripts eject"
+    "eject": "react-scripts eject",
+    "postinstall": "git config core.hooksPath .githooks || true",
+    "deploy": "CI=false npm run build && npx wrangler deploy"
   },
   "eslintConfig": {
     "extends": [
