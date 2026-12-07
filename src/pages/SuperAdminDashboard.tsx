@@ -25,7 +25,7 @@ import {
   Alert,
   Switch,
 } from '@mui/material';
-import { Add, Delete, Visibility, People, School, Book, TrendingUp, PersonAdd, VideoLibrary } from '@mui/icons-material';
+import { Add, Delete, Visibility, People, School, Book, TrendingUp, PersonAdd, VideoLibrary, Edit } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { courseService } from '../services/courseService';
 import { userService } from '../services/userService';
@@ -303,6 +303,9 @@ const SuperAdminDashboard: React.FC = () => {
                     <TableCell align="center">
                       <IconButton size="small" onClick={() => navigate(`/course/${course.id}`)} title="Ver">
                         <Visibility fontSize="small" />
+                      </IconButton>
+                      <IconButton size="small" onClick={() => navigate(`/admin/courses/edit/${course.id}`)} title="Editar">
+                        <Edit fontSize="small" />
                       </IconButton>
                       <IconButton size="small" onClick={() => navigate(`/admin/courses/${course.id}/content`)} title="Gestionar Contenido">
                         <Book fontSize="small" />

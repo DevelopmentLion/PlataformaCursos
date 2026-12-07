@@ -129,6 +129,14 @@ function App() {
                 }
               />
               <Route
+                path="/admin/courses/edit/:id"
+                element={
+                  <RoleRoute allowed={COURSE_MANAGER_ROLES}>
+                    <CreateCourse />
+                  </RoleRoute>
+                }
+              />
+              <Route
                 path="/admin/courses/:id/content"
                 element={
                   <RoleRoute allowed={COURSE_MANAGER_ROLES}>

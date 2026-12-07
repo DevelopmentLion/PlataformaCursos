@@ -54,6 +54,8 @@ export interface CursoContenido {
 }
 
 export interface SeccionInicialInput {
+  /** Id de una sección existente; al actualizar contenido permite conservarla. */
+  id?: string;
   titulo: string;
   descripcion?: string;
   duracion?: string;

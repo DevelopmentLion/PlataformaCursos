@@ -19,7 +19,7 @@ import {
   FormControlLabel,
 } from '@mui/material';
 import { Add, Delete, ArrowBack, Image, FolderOpen } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { courseService } from '../services/courseService';
 import { resourceService } from '../services/resourceService';
 import { courseContentService } from '../services/courseContentService';
@@ -29,8 +29,14 @@ import { useAuth } from '../context/AuthContext';
 
 const CreateCourse: React.FC = () => {
   const navigate = useNavigate();
+  const { id: courseId } = useParams<{ id: string }>();
+  const isEditing = Boolean(courseId);
   const { user, isInstructor, isSuperAdmin } = useAuth();
   const [error, setError] = useState('');
+  const [loadingCourse, setLoadingCourse] = useState(isEditing);
+  const [thumbnailError, setThumbnailError] = useState(false);
+  // Conserva el dueño original para no reasignar el curso al guardar.
+  const [originalInstructorId, setOriginalInstructorId] = useState<string | undefined>();
 
   const getBackPath = () => {
     if (isInstructor) return '/admin/instructor';
@@ -78,6 +84,120 @@ const CreateCourse: React.FC = () => {
       cancelled = true;
     };
   }, []);
+
+  // Carga el curso y su contenido cuando se abre el formulario en modo edición.
+  useEffect(() => {
+    if (!courseId) return;
+
+    let cancelled = false;
+
+    const loadCourse = async () => {
+      setLoadingCourse(true);
+      setError('');
+
+      try {
+        let course = courseService.getCourseById(courseId);
+
+        if (!course) {
+          await courseService.refreshFromApi();
+          course = courseService.getCourseById(courseId);
+        }
+
+        if (!course) {
+          if (!cancelled) setError('No se encontró el curso que quieres editar.');
+          return;
+        }
+
+        if (cancelled) return;
+
+        setOriginalInstructorId(course.instructorId);
+        setFormData({
+          title: course.title,
+          description: course.description,
+          instructor:
+            course.instructor ||
+            `${user?.firstName || ''} ${user?.lastName || ''}`.trim(),
+          thumbnail: course.thumbnail || '',
+          price: course.price ? String(course.price) : '',
+          duration: course.duration || '',
+          lecturesCount: course.lecturesCount ? String(course.lecturesCount) : '',
+          category: course.category || '',
+          level: course.level || 'Beginner',
+          language: course.language || 'Español',
+          lastUpdated:
+            course.lastUpdated ||
+            new Date().toLocaleDateString('es-ES', {
+              month: '2-digit',
+              year: 'numeric',
+            }),
+          bestseller: Boolean(course.bestseller),
+          fullDescription: course.fullDescription || '',
+        });
+        setLearningObjectives(
+          course.learningObjectives.length > 0 ? course.learningObjectives : [''],
+        );
+        setSections(
+          course.sections.length > 0
+            ? course.sections.map((section) => ({
+                ...section,
+                lessonsCount: Number(section.lessonsCount) || 0,
+              }))
+            : [{ id: '1', title: '', lessonsCount: 0, duration: '' }],
+        );
+
+        // El contenido normalizado incluye los ids reales de las secciones,
+        // necesarios para conservar sus lecciones al guardar.
+        try {
+          const content = await courseContentService.getContenidoCurso(courseId);
+          if (cancelled) return;
+
+          const objectives = content.objetivos
+            .map((objetivo) => objetivo.descripcion)
+            .filter((objective) => objective.trim() !== '');
+          if (objectives.length > 0) setLearningObjectives(objectives);
+
+          if (content.secciones.length > 0) {
+            setSections(
+              content.secciones.map((section) => ({
+                id: section.id,
+                title: section.titulo,
+                lessonsCount: section.lecciones.length,
+                duration: section.duracion || '',
+              })),
+            );
+          }
+        } catch {
+          // Si el contenido no está disponible se conservan los datos del curso.
+        }
+      } finally {
+        if (!cancelled) setLoadingCourse(false);
+      }
+    };
+
+    loadCourse();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, user]);
+
+  // Vuelve a intentar cargar la vista previa al cambiar de imagen.
+  useEffect(() => {
+    setThumbnailError(false);
+  }, [formData.thumbnail]);
+
+  // Si la portada actual es un recurso subido, marca su selección.
+  useEffect(() => {
+    if (!formData.thumbnail) return;
+
+    const match = imageResources.find(
+      (resource) => resource.url === formData.thumbnail,
+    );
+    if (match) {
+      setSelectedThumbnailId(match.id);
+      setUseExistingThumbnail(true);
+    }
+  }, [imageResources, formData.thumbnail]);
 
   const categories = [
     'Desarrollo Web',
@@ -130,6 +250,11 @@ const CreateCourse: React.FC = () => {
     }
   };
 
+  const selectImageResource = (resource: Resource) => {
+    setSelectedThumbnailId(resource.id);
+    setFormData((current) => ({ ...current, thumbnail: resource.url }));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -154,6 +279,52 @@ const CreateCourse: React.FC = () => {
     const validSections = sections.filter((sec) => sec.title.trim() !== '');
     if (validSections.length === 0) {
       setError('Por favor, agrega al menos una sección al curso');
+      return;
+    }
+
+    if (isEditing && courseId) {
+      try {
+        const updated = await courseService.updateCourse(courseId, {
+          title: formData.title,
+          description: formData.description,
+          instructor: formData.instructor,
+          instructorId: originalInstructorId,
+          thumbnail: formData.thumbnail,
+          price: parseFloat(formData.price),
+          duration: formData.duration,
+          lecturesCount: parseInt(formData.lecturesCount) || 0,
+          category: formData.category,
+          level: formData.level,
+          language: formData.language,
+          bestseller: formData.bestseller,
+          fullDescription: formData.fullDescription,
+        });
+
+        if (!updated) {
+          throw new Error('No se encontró el curso que quieres editar.');
+        }
+
+        // Conserva las lecciones de las secciones existentes y elimina las
+        // que se hayan quitado del formulario.
+        await courseContentService.actualizarContenido(
+          courseId,
+          validObjectives,
+          validSections.map((section, index) => ({
+            id: section.id,
+            titulo: section.title,
+            duracion: section.duration,
+            orden: index,
+          })),
+        );
+
+        navigate(getBackPath());
+      } catch (updateError) {
+        setError(
+          updateError instanceof Error
+            ? `No se pudo actualizar el curso: ${updateError.message}`
+            : 'No se pudo actualizar el curso.',
+        );
+      }
       return;
     }
 
@@ -212,12 +383,18 @@ const CreateCourse: React.FC = () => {
       </Button>
 
       <Typography variant="h4" sx={{ fontWeight: 'bold', mb: 4 }}>
-        Crear Nuevo Curso
+        {isEditing ? 'Editar Curso' : 'Crear Nuevo Curso'}
       </Typography>
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
           {error}
+        </Alert>
+      )}
+
+      {loadingCourse && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Cargando los datos del curso...
         </Alert>
       )}
 
@@ -255,6 +432,12 @@ const CreateCourse: React.FC = () => {
                 value={formData.instructor}
                 onChange={handleChange}
                 required
+                disabled={isEditing}
+                helperText={
+                  isEditing
+                    ? 'El instructor dueño del curso no se puede cambiar aquí.'
+                    : undefined
+                }
               />
               <FormControl fullWidth>
                 <InputLabel>Categoría *</InputLabel>
@@ -338,11 +521,7 @@ const CreateCourse: React.FC = () => {
                       const resource = imageResources.find(
                         (item) => item.id === e.target.value,
                       );
-                      setFormData({
-                        ...formData,
-                        thumbnail: resource?.url || '',
-                      });
-                      setSelectedThumbnailId(e.target.value);
+                      if (resource) selectImageResource(resource);
                     }}
                   >
                     {imageResources.map((resource) => (
@@ -358,6 +537,76 @@ const CreateCourse: React.FC = () => {
                     ))}
                   </Select>
                 </FormControl>
+
+                {imageResources.length > 0 && (
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: {
+                        xs: 'repeat(2, minmax(0, 1fr))',
+                        sm: 'repeat(3, minmax(0, 1fr))',
+                        md: 'repeat(4, minmax(0, 1fr))',
+                      },
+                      gap: 2,
+                      mt: 2,
+                    }}
+                  >
+                    {imageResources.map((resource) => {
+                      const selected = selectedThumbnailId === resource.id;
+                      return (
+                        <Box
+                          key={resource.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => selectImageResource(resource)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              selectImageResource(resource);
+                            }
+                          }}
+                          sx={{
+                            cursor: 'pointer',
+                            borderRadius: 1,
+                            overflow: 'hidden',
+                            border: selected
+                              ? '2px solid #00FF00'
+                              : '1px solid #333',
+                            backgroundColor: selected ? '#0f2a0f' : '#141414',
+                            '&:hover': { borderColor: '#00FF66' },
+                          }}
+                        >
+                          <Box
+                            component="img"
+                            src={resource.url}
+                            alt={resource.title}
+                            sx={{
+                              width: '100%',
+                              height: 90,
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
+                          />
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              display: 'block',
+                              px: 1,
+                              py: 0.75,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                            title={resource.title}
+                          >
+                            {resource.title}
+                          </Typography>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                )}
+
                 {imageResources.length === 0 && (
                   <Box sx={{ mt: 2 }}>
                     <Alert severity="info" sx={{ mb: 2 }}>
@@ -392,22 +641,27 @@ const CreateCourse: React.FC = () => {
                 <Typography variant="body2" sx={{ mb: 1, fontWeight: 500 }}>
                   Vista previa:
                 </Typography>
-                <Box
-                  component="img"
-                  src={formData.thumbnail}
-                  alt="Vista previa"
-                  sx={{
-                    width: '100%',
-                    maxWidth: 400,
-                    height: 225,
-                    objectFit: 'cover',
-                    borderRadius: 1,
-                    border: '1px solid #e2e8f0',
-                  }}
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).style.display = 'none';
-                  }}
-                />
+                {thumbnailError ? (
+                  <Alert severity="warning">
+                    No se pudo cargar la imagen seleccionada. Revisa la URL o
+                    elige otra imagen.
+                  </Alert>
+                ) : (
+                  <Box
+                    component="img"
+                    src={formData.thumbnail}
+                    alt="Vista previa"
+                    sx={{
+                      width: '100%',
+                      maxWidth: 400,
+                      height: 225,
+                      objectFit: 'cover',
+                      borderRadius: 1,
+                      border: '1px solid #e2e8f0',
+                    }}
+                    onError={() => setThumbnailError(true)}
+                  />
+                )}
               </Box>
             )}
           </Box>
@@ -548,7 +802,7 @@ const CreateCourse: React.FC = () => {
         <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
           <Button
             variant="outlined"
-            onClick={() => navigate('/admin')}
+            onClick={() => navigate(getBackPath())}
             size="large"
           >
             Cancelar
@@ -557,9 +811,10 @@ const CreateCourse: React.FC = () => {
             type="submit"
             variant="contained"
             size="large"
+            disabled={loadingCourse}
             sx={{ py: 1.5, px: 4 }}
           >
-            Crear Curso
+            {isEditing ? 'Guardar Cambios' : 'Crear Curso'}
           </Button>
         </Box>
       </form>

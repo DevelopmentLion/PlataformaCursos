@@ -325,6 +325,65 @@ export const courseContentService = {
     return contenido;
   },
 
+  /**
+   * Reemplaza objetivos y sincroniza las secciones de un curso.
+   * Las secciones con `id` existente se actualizan conservando sus lecciones;
+   * las que no lo tienen se crean y las ausentes se eliminan.
+   */
+  actualizarContenido: async (
+    cursoId: string,
+    objetivos: string[],
+    secciones: SeccionInicialInput[],
+  ): Promise<CursoContenido> => {
+    if (isApiEnabled()) {
+      const data = await apiRequest<unknown>(`/cursos/${cursoId}/contenido`, {
+        method: 'PUT',
+        body: {
+          objetivos: objetivos.map((descripcion, orden) => ({ descripcion, orden })),
+          secciones: secciones.map((seccion, orden) => ({
+            id: seccion.id,
+            titulo: seccion.titulo,
+            descripcion: seccion.descripcion,
+            duracion: seccion.duracion,
+            orden: seccion.orden ?? orden,
+          })),
+        },
+      });
+      return normalizarContenidoCurso(data, cursoId);
+    }
+
+    const anterior = asegurarContenidoLocal(cursoId);
+    const contenido: CursoContenido = {
+      cursoId,
+      objetivos: objetivos.map((descripcion, orden) => ({
+        id: generarId('obj'),
+        cursoId,
+        descripcion,
+        orden,
+      })),
+      secciones: secciones.map((seccion, orden) => {
+        const previa = seccion.id
+          ? anterior.secciones.find((item) => item.id === seccion.id)
+          : undefined;
+
+        return {
+          id: previa?.id ?? generarId('sec'),
+          cursoId,
+          titulo: seccion.titulo,
+          descripcion: seccion.descripcion,
+          duracion: seccion.duracion,
+          orden: seccion.orden ?? orden,
+          lecciones: previa?.lecciones ?? [],
+        };
+      }),
+    };
+
+    const store = leerStore();
+    store[cursoId] = contenido;
+    guardarStore(store);
+    return contenido;
+  },
+
   crearSeccion: async (
     cursoId: string,
     data: NuevaSeccionInput,

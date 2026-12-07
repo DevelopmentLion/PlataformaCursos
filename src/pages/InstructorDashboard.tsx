@@ -302,6 +302,9 @@ const InstructorDashboard: React.FC = () => {
                         size="small"
                         variant="outlined"
                         startIcon={<Edit />}
+                        onClick={() =>
+                          navigate(`/admin/courses/edit/${course.id}`)
+                        }
                         fullWidth
                       >
                         Editar
