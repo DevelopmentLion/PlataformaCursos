@@ -23,8 +23,13 @@ import {
   DialogContent,
   DialogActions,
   TextField,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+  CircularProgress,
 } from '@mui/material';
-import { Person, School, Star, TrendingUp, Logout, Download, CheckCircle, KeyboardArrowDown, KeyboardArrowUp, Edit, PlayCircle } from '@mui/icons-material';
+import { Person, School, Star, TrendingUp, Logout, Download, CheckCircle, KeyboardArrowDown, KeyboardArrowUp, Edit, PlayCircle, Casino, Check } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useNavigate } from 'react-router-dom';
@@ -53,8 +58,32 @@ function TabPanel(props: TabPanelProps) {
   );
 }
 
+/** Estilos de DiceBear disponibles en el selector de avatar. */
+const DICEBEAR_STYLES = [
+  { value: 'adventurer', label: 'Adventurer' },
+  { value: 'avataaars', label: 'Avataaars' },
+  { value: 'bottts', label: 'Bottts (robots)' },
+  { value: 'fun-emoji', label: 'Fun Emoji' },
+  { value: 'initials', label: 'Iniciales' },
+  { value: 'lorelei', label: 'Lorelei' },
+  { value: 'micah', label: 'Micah' },
+  { value: 'miniavs', label: 'Miniavs' },
+  { value: 'notionists', label: 'Notionists' },
+  { value: 'personas', label: 'Personas' },
+  { value: 'pixel-art', label: 'Pixel Art' },
+  { value: 'thumbs', label: 'Thumbs' },
+];
+
+/** Construye la URL pública del avatar de DiceBear. */
+const buildDicebearUrl = (style: string, seed: string): string => {
+  const safeSeed = seed.trim() || 'EDUNOVA';
+  return `https://api.dicebear.com/9.x/${style}/svg?seed=${encodeURIComponent(safeSeed)}`;
+};
+
+const randomSeed = (): string => Math.random().toString(36).slice(2, 10);
+
 const Dashboard: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, updateProfile } = useAuth();
   const { savedCourses } = useCart();
   const navigate = useNavigate();
   const [tabValue, setTabValue] = React.useState(0);
@@ -62,6 +91,12 @@ const Dashboard: React.FC = () => {
   const [courseContents, setCourseContents] = React.useState<Record<string, CursoContenido>>({});
   const [avatarDialog, setAvatarDialog] = React.useState(false);
   const [selectedAvatar, setSelectedAvatar] = React.useState(user?.avatar || '');
+  const [avatarSaving, setAvatarSaving] = React.useState(false);
+  const [avatarError, setAvatarError] = React.useState('');
+  const [dicebearStyle, setDicebearStyle] = React.useState('adventurer');
+  const [dicebearSeed, setDicebearSeed] = React.useState(
+    `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.email || 'EDUNOVA',
+  );
   const [certDialog, setCertDialog] = React.useState(false);
   const [certCourse, setCertCourse] = React.useState<{
     id: string;
@@ -112,18 +147,41 @@ const Dashboard: React.FC = () => {
     .getAllCourses()
     .filter((course) => savedCourses.includes(course.id));
 
-  const avatarOptions = [
-    'https://images.unsplash.com/photo-1518791841217-8f162f221734?w=150&h=150&fit=crop',
-    'https://images.unsplash.com/photo-157415863266-57b8c7739499?w=150&h=150&fit=crop',
-    'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=150&h=150&fit=crop',
-    'https://images.unsplash.com/photo-1534361960057-19889db9621e?w=150&h=150&fit=crop',
-    'https://images.unsplash.com/photo-1507146426996-ef05306b995a?w=150&h=150&fit=crop',
-  ];
+  // Sincroniza el avatar mostrado cuando la sesión se restaura o actualiza.
+  React.useEffect(() => {
+    setSelectedAvatar(user?.avatar || '');
+  }, [user?.avatar]);
 
-  const handleAvatarChange = (avatarUrl: string) => {
-    setSelectedAvatar(avatarUrl);
-    setAvatarDialog(false);
-    // Aquí podrías actualizar el avatar en el contexto o localStorage
+  const openAvatarDialog = () => {
+    setSelectedAvatar(user?.avatar || '');
+    setDicebearSeed(
+      `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.email || 'EDUNOVA',
+    );
+    setAvatarError('');
+    setAvatarDialog(true);
+  };
+
+  const handleAvatarSave = async (avatarUrl: string) => {
+    const nextAvatar = avatarUrl.trim();
+    if (!nextAvatar) {
+      setAvatarError('Selecciona o genera un avatar primero.');
+      return;
+    }
+
+    setAvatarSaving(true);
+    setAvatarError('');
+    try {
+      const updated = await updateProfile({ avatar: nextAvatar });
+      if (!updated) throw new Error('No se pudo guardar el avatar.');
+      setSelectedAvatar(nextAvatar);
+      setAvatarDialog(false);
+    } catch (error) {
+      setAvatarError(
+        error instanceof Error ? error.message : 'No se pudo guardar el avatar.',
+      );
+    } finally {
+      setAvatarSaving(false);
+    }
   };
 
   const handleDownloadCertificate = (enrollment: Inscripcion, course: Course) => {
@@ -250,7 +308,7 @@ const Dashboard: React.FC = () => {
               {user?.firstName.charAt(0)}{user?.lastName.charAt(0)}
             </Avatar>
             <IconButton
-              onClick={() => setAvatarDialog(true)}
+              onClick={openAvatarDialog}
               sx={{
                 position: 'absolute',
                 bottom: -5,
@@ -630,29 +688,122 @@ const Dashboard: React.FC = () => {
       </Dialog>
 
       {/* Dialog para cambiar avatar */}
-      <Dialog open={avatarDialog} onClose={() => setAvatarDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ color: '#FFFFFF', backgroundColor: '#1A1A1A' }}>Seleccionar Avatar</DialogTitle>
+      <Dialog open={avatarDialog} onClose={() => !avatarSaving && setAvatarDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ color: '#FFFFFF', backgroundColor: '#1A1A1A' }}>
+          Cambiar avatar
+        </DialogTitle>
         <DialogContent sx={{ backgroundColor: '#1A1A1A' }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 2, mt: 2 }}>
-            {avatarOptions.map((avatar, index) => (
-              <Box
-                key={index}
-                onClick={() => handleAvatarChange(avatar)}
-                sx={{
-                  cursor: 'pointer',
-                  padding: 2,
-                  border: selectedAvatar === avatar ? '2px solid #00FF00' : '2px solid transparent',
-                  borderRadius: 2,
-                  '&:hover': { borderColor: '#00FF00' },
-                }}
-              >
-                <Avatar src={avatar} sx={{ width: 80, height: 80, margin: '0 auto' }} />
-              </Box>
-            ))}
+          <Box sx={{ display: 'flex', gap: 3, alignItems: 'center', mt: 1, mb: 3, flexWrap: 'wrap' }}>
+            <Avatar
+              src={selectedAvatar}
+              sx={{ width: 88, height: 88, border: '2px solid #00FF00', bgcolor: '#222' }}
+            >
+              {user?.firstName?.charAt(0)}{user?.lastName?.charAt(0)}
+            </Avatar>
+            <Box sx={{ flex: 1, minWidth: 220 }}>
+              <Typography variant="body2" sx={{ color: '#B0B0B0', mb: 1 }}>
+                Vista previa del avatar seleccionado.
+              </Typography>
+              <TextField
+                fullWidth
+                size="small"
+                label="URL de imagen (opcional)"
+                value={selectedAvatar.startsWith('data:') ? '' : selectedAvatar}
+                onChange={(e) => setSelectedAvatar(e.target.value)}
+                placeholder="https://ejemplo.com/mi-foto.jpg"
+                helperText={selectedAvatar.startsWith('data:') ? 'Avatar actual cargado como imagen.' : 'Puedes pegar una URL o generar uno con DiceBear.'}
+              />
+            </Box>
           </Box>
+
+          <Divider sx={{ mb: 3, borderColor: '#333' }} />
+
+          <Typography variant="subtitle1" sx={{ fontWeight: 'bold', color: '#00FF00', mb: 0.5 }}>
+            Genera un avatar con DiceBear
+          </Typography>
+          <Typography variant="body2" sx={{ color: '#B0B0B0', mb: 2 }}>
+            Elige un estilo y una semilla; se guardará como URL ligera en tu perfil.
+          </Typography>
+
+          <Box sx={{ display: 'flex', gap: 3, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Avatar
+              src={buildDicebearUrl(dicebearStyle, dicebearSeed)}
+              sx={{ width: 96, height: 96, backgroundColor: '#222', border: '2px solid #00E5FF' }}
+            />
+            <Box sx={{ flex: 1, minWidth: 240 }}>
+              <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+                <InputLabel id="student-dicebear-style-label">Estilo</InputLabel>
+                <Select
+                  labelId="student-dicebear-style-label"
+                  label="Estilo"
+                  value={dicebearStyle}
+                  onChange={(e) => setDicebearStyle(e.target.value)}
+                >
+                  {DICEBEAR_STYLES.map((style) => (
+                    <MenuItem key={style.value} value={style.value}>
+                      {style.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <TextField
+                  size="small"
+                  label="Semilla"
+                  value={dicebearSeed}
+                  onChange={(e) => setDicebearSeed(e.target.value)}
+                  placeholder="Ej: EDUNOVA"
+                  sx={{ flex: 1, minWidth: 160 }}
+                />
+                <Button
+                  variant="outlined"
+                  startIcon={<Casino />}
+                  onClick={() => setDicebearSeed(randomSeed())}
+                  sx={{ borderColor: '#555', color: '#FFFFFF' }}
+                >
+                  Aleatorio
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 2, flexWrap: 'wrap' }}>
+            <Button
+              variant="outlined"
+              startIcon={<Check />}
+              onClick={() => setSelectedAvatar(buildDicebearUrl(dicebearStyle, dicebearSeed))}
+              sx={{ borderColor: '#00E5FF', color: '#00E5FF' }}
+            >
+              Usar este avatar
+            </Button>
+            {selectedAvatar === buildDicebearUrl(dicebearStyle, dicebearSeed) && (
+              <Chip
+                label="Avatar DiceBear seleccionado"
+                size="small"
+                sx={{ backgroundColor: '#00E5FF', color: '#000000', fontWeight: 'bold' }}
+              />
+            )}
+          </Box>
+
+          {avatarError && (
+            <Typography variant="body2" sx={{ color: '#ff6b6b', mt: 2 }}>
+              {avatarError}
+            </Typography>
+          )}
         </DialogContent>
-        <DialogActions sx={{ backgroundColor: '#1A1A1A' }}>
-          <Button onClick={() => setAvatarDialog(false)} sx={{ color: '#FFFFFF' }}>Cancelar</Button>
+        <DialogActions sx={{ backgroundColor: '#1A1A1A', px: 3, pb: 2 }}>
+          <Button onClick={() => setAvatarDialog(false)} disabled={avatarSaving} sx={{ color: '#FFFFFF' }}>
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => handleAvatarSave(selectedAvatar)}
+            disabled={avatarSaving || !selectedAvatar.trim()}
+            sx={{ backgroundColor: '#00FF00', color: '#000000', fontWeight: 'bold', '&:hover': { backgroundColor: '#00CC00' } }}
+          >
+            {avatarSaving ? <CircularProgress size={20} sx={{ color: '#000000' }} /> : 'Guardar avatar'}
+          </Button>
         </DialogActions>
       </Dialog>
     </Container>
