@@ -4,3 +4,10 @@ build/**/*.map
 
 # Estado local de Wrangler.
 .wrangler/
+
+# Archivos del sistema y cachés locales de build.
+.DS_Store
+node_modules/.cache/
+
+# Backend: repositorio independiente con su propio historial.
+PlataformaCursosBackend/

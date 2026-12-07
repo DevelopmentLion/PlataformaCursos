@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Container,
   Box,
@@ -16,6 +16,7 @@ import { Delete, ShoppingCart } from '@mui/icons-material';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { inscripcionService } from '../services/inscripcionService';
+import { paymentService } from '../services/paymentService';
 import { getDashboardPath } from '../utils/authRoutes';
 import { useNavigate } from 'react-router-dom';
 
@@ -23,6 +24,7 @@ const Cart: React.FC = () => {
   const { cart, removeFromCart, cartTotal, clearCart } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [processing, setProcessing] = useState(false);
 
   const handleCheckout = async () => {
     if (!user) {
@@ -30,21 +32,61 @@ const Cart: React.FC = () => {
       return;
     }
 
+    // Sin backend configurado se conserva el alta directa (modo local).
+    if (!paymentService.isEnabled()) {
+      try {
+        for (const item of cart) {
+          if (!inscripcionService.estaInscrito(user.id, item.id)) {
+            await inscripcionService.inscribir(user.id, item.id);
+          }
+        }
+
+        clearCart();
+        alert('¡Inscripción completada! Los cursos ya están disponibles en tu panel.');
+        navigate(getDashboardPath(user.role));
+      } catch (error) {
+        alert(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo completar la inscripción. Intenta de nuevo.',
+        );
+      }
+      return;
+    }
+
+    setProcessing(true);
+
     try {
-      for (const item of cart) {
+      const freeItems = cart.filter((item) => Number(item.price) <= 0);
+      const paidItems = cart.filter((item) => Number(item.price) > 0);
+
+      // Los cursos gratuitos no pasan por Mercado Pago.
+      for (const item of freeItems) {
         if (!inscripcionService.estaInscrito(user.id, item.id)) {
           await inscripcionService.inscribir(user.id, item.id);
         }
+        removeFromCart(item.id);
       }
 
-      clearCart();
-      alert('¡Inscripción completada! Los cursos ya están disponibles en tu panel.');
-      navigate(getDashboardPath(user.role));
+      if (paidItems.length === 0) {
+        clearCart();
+        alert('¡Inscripción completada! Los cursos ya están disponibles en tu panel.');
+        navigate(getDashboardPath(user.role));
+        return;
+      }
+
+      const preference = await paymentService.createCheckoutPreference(
+        paidItems.map((item) => item.id),
+      );
+
+      // El carrito se vacía hasta que el webhook confirme el pago.
+      window.location.assign(preference.initPoint);
     } catch (error) {
+      setProcessing(false);
       alert(
         error instanceof Error
           ? error.message
-          : 'No se pudo completar la inscripción. Intenta de nuevo.',
+          : 'No se pudo iniciar el pago. Intenta de nuevo.',
       );
     }
   };
@@ -154,10 +196,21 @@ const Cart: React.FC = () => {
               fullWidth
               size="large"
               onClick={handleCheckout}
+              disabled={processing}
               sx={{ py: 1.5, mb: 2 }}
             >
-              Proceder al pago
+              {processing ? 'Redirigiendo a Mercado Pago...' : 'Proceder al pago'}
             </Button>
+
+            {paymentService.isEnabled() && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block', textAlign: 'center', mb: 2 }}
+              >
+                Pago seguro con Mercado Pago
+              </Typography>
+            )}
 
             <Button
               variant="outlined"

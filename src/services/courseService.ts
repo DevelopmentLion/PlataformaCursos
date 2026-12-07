@@ -178,6 +178,28 @@ export const courseService = {
   getCourseById: (id: string): Course | undefined =>
     readLocal().find((course) => course.id === id),
 
+  /**
+   * Obtiene un curso directamente del backend cuando no está en la caché
+   * (por ejemplo, al abrir un enlace directo antes de que termine el
+   * bootstrap). Si la petición falla, conserva el dato local disponible.
+   */
+  fetchCourseById: async (id: string): Promise<Course | null> => {
+    if (!id) return null;
+
+    const cached = readLocal().find((course) => course.id === id) ?? null;
+    if (!isApiEnabled()) return cached;
+
+    try {
+      const data = await apiRequest<unknown>(`/cursos/${encodeURIComponent(id)}`);
+      const normalized = normalizeCourse(data);
+      if (!normalized.id) return cached;
+      upsertLocal(normalized);
+      return normalized;
+    } catch {
+      return cached;
+    }
+  },
+
   /** Reemplaza la caché local con los cursos del backend. */
   refreshFromApi: async (): Promise<Course[]> => {
     if (!isApiEnabled()) return readLocal();

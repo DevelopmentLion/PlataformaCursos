@@ -20,8 +20,10 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  CircularProgress,
 } from '@mui/material';
 import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle } from '@mui/icons-material';
+import { Course } from '../types/course';
 import { courseService } from '../services/courseService';
 import { courseContentService } from '../services/courseContentService';
 import { CursoContenido } from '../types/cursoContenido';
@@ -34,19 +36,62 @@ const CourseDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const course = courseService.getCourseById(id || '');
-  const { addToCart, toggleSaveCourse, isCourseSaved } = useCart();
+  const { addToCart, cart, toggleSaveCourse, isCourseSaved } = useCart();
+  const [course, setCourse] = useState<Course | undefined>(() =>
+    id ? courseService.getCourseById(id) : undefined,
+  );
+  const [courseLoading, setCourseLoading] = useState(
+    () => Boolean(id) && !courseService.getCourseById(id || ''),
+  );
   const [contenido, setContenido] = useState<CursoContenido | null>(null);
   const [unenrollDialog, setUnenrollDialog] = useState(false);
   const [unenrolling, setUnenrolling] = useState(false);
   const [unenrollError, setUnenrollError] = useState('');
+  const [enrollError, setEnrollError] = useState('');
+  const [enrolling, setEnrolling] = useState(false);
   // Fuerza recalcular la inscripción después de salir del curso.
   const [, setEnrollmentRevision] = useState(0);
 
+  // Si el curso no está en la caché (enlace directo o bootstrap lento), se
+  // consulta al backend antes de mostrar "Curso no encontrado".
   useEffect(() => {
-    if (!id) return;
+    if (!id) {
+      setCourse(undefined);
+      setCourseLoading(false);
+      return;
+    }
+
+    const cached = courseService.getCourseById(id);
+    if (cached) {
+      setCourse(cached);
+      setCourseLoading(false);
+      return;
+    }
 
     let cancelled = false;
+    setCourseLoading(true);
+    courseService
+      .fetchCourseById(id)
+      .then((data) => {
+        if (!cancelled) setCourse(data ?? undefined);
+      })
+      .finally(() => {
+        if (!cancelled) setCourseLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) {
+      setContenido(null);
+      return;
+    }
+
+    let cancelled = false;
+    setContenido(null);
     courseContentService
       .getContenidoCurso(id)
       .then((data) => {
@@ -80,11 +125,32 @@ const CourseDetail: React.FC = () => {
       return;
     }
 
-    if (!inscripcionService.estaInscrito(user.id, course.id)) {
-      await inscripcionService.inscribir(user.id, course.id);
+    // Los cursos de pago nunca se inscriben directamente: pasan por el
+    // carrito y Mercado Pago. El acceso se otorga solo con el webhook.
+    if (Number(course.price) > 0) {
+      if (!cart.some((item) => item.id === course.id)) {
+        addToCart({ ...course, quantity: 1 });
+      }
+      navigate('/cart');
+      return;
     }
 
-    navigate(getDashboardPath(user.role));
+    setEnrolling(true);
+    setEnrollError('');
+    try {
+      if (!inscripcionService.estaInscrito(user.id, course.id)) {
+        await inscripcionService.inscribir(user.id, course.id);
+      }
+      navigate(getDashboardPath(user.role));
+    } catch (error) {
+      setEnrollError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo completar la inscripción. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEnrolling(false);
+    }
   };
 
   const handleUnenroll = async () => {
@@ -114,10 +180,29 @@ const CourseDetail: React.FC = () => {
     }
   };
 
+  if (courseLoading && !course) {
+    return (
+      <Container maxWidth="lg" sx={{ py: 8, textAlign: 'center' }}>
+        <CircularProgress sx={{ mb: 2 }} />
+        <Typography variant="body2" color="text.secondary">
+          Cargando curso...
+        </Typography>
+      </Container>
+    );
+  }
+
   if (!course) {
     return (
-      <Container maxWidth="lg" sx={{ py: 8 }}>
-        <Typography variant="h6">Curso no encontrado</Typography>
+      <Container maxWidth="lg" sx={{ py: 8, textAlign: 'center' }}>
+        <Typography variant="h6" sx={{ mb: 2 }}>
+          Curso no encontrado
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          El enlace no incluye un curso válido o el curso ya no está disponible.
+        </Typography>
+        <Button variant="contained" onClick={() => navigate('/search')}>
+          Ver cursos
+        </Button>
       </Container>
     );
   }
@@ -239,18 +324,37 @@ const CourseDetail: React.FC = () => {
                     </Box>
                   ) : (
                     <>
+                      {enrollError && (
+                        <Alert
+                          severity="error"
+                          sx={{ mb: 2 }}
+                          onClose={() => setEnrollError('')}
+                        >
+                          {enrollError}
+                        </Alert>
+                      )}
                       <Button
                         variant="contained"
                         fullWidth
                         size="large"
                         sx={{ backgroundColor: '#1e3a8a', mb: 2, py: 1.5 }}
                         onClick={handleEnroll}
+                        disabled={enrolling}
                       >
-                        Inscribirme ahora
+                        {enrolling ? 'Procesando...' : 'Inscribirme ahora'}
                       </Button>
                       <Button variant="outlined" fullWidth size="large" sx={{ mb: 2 }} onClick={handleAddToCart}>
                         Añadir al carrito
                       </Button>
+                      {Number(course.price) > 0 && (
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: 'block', textAlign: 'center', mb: 2 }}
+                        >
+                          Completa el pago en el carrito con Mercado Pago.
+                        </Typography>
+                      )}
                     </>
                   )}
                   <Typography variant="body2" sx={{ textAlign: 'center', color: 'text.secondary' }}>
