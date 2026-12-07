@@ -208,15 +208,25 @@ export const resourceService = {
     return true;
   },
 
-  simulateFileUpload: async (
+  uploadFile: async (
     file: File,
     type: ResourceType,
     courseId?: string,
     uploadedBy: string = 'current_user',
   ): Promise<Resource> => {
-    // Simula el tiempo de subida. El día que exista backend, esta función
-    // podrá cambiar a FormData sin modificar las páginas que la consumen.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (isApiEnabled()) {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('tipo', type);
+      if (courseId) form.append('curso_id', courseId);
+      if (uploadedBy) form.append('subido_por', uploadedBy);
+
+      const data = await apiRequest<unknown>('/recursos/upload', {
+        method: 'POST',
+        body: form,
+      });
+      return normalizar(data);
+    }
 
     const resource: Omit<Resource, 'id' | 'uploadedAt'> = {
       type,
@@ -229,6 +239,18 @@ export const resourceService = {
     };
 
     return resourceService.uploadResource(resource);
+  },
+
+  simulateFileUpload: async (
+    file: File,
+    type: ResourceType,
+    courseId?: string,
+    uploadedBy: string = 'current_user',
+  ): Promise<Resource> => {
+    // Se conserva por compatibilidad: ahora sube el archivo de verdad al
+    // backend cuando la API está habilitada.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return resourceService.uploadFile(file, type, courseId, uploadedBy);
   },
 
   resetToMockData: (): void => {

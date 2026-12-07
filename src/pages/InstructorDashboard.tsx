@@ -106,6 +106,14 @@ const InstructorDashboard: React.FC = () => {
         <Box sx={{ display: 'flex', gap: 2 }}>
           <Button
             variant="outlined"
+            startIcon={<VideoLibrary />}
+            onClick={() => navigate('/admin/resources')}
+            sx={{ borderColor: '#00E5FF', color: '#00E5FF' }}
+          >
+            Recursos
+          </Button>
+          <Button
+            variant="outlined"
             startIcon={<School />}
             onClick={() => navigate('/admin/instructor/profile')}
             sx={{ borderColor: '#00FF00', color: '#00FF00' }}

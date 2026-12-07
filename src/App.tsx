@@ -144,6 +144,23 @@ function App() {
                   </RoleRoute>
                 }
               />
+              {/* Gestión global de recursos (sin curso asociado) */}
+              <Route
+                path="/admin/resources"
+                element={
+                  <RoleRoute allowed={COURSE_MANAGER_ROLES}>
+                    <ResourceManager />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/resources"
+                element={
+                  <RoleRoute allowed={COURSE_MANAGER_ROLES}>
+                    <ResourceManager />
+                  </RoleRoute>
+                }
+              />
             </Routes>
           </Router>
         </CartProvider>

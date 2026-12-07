@@ -24,7 +24,7 @@ import {
   Avatar,
   Switch,
 } from '@mui/material';
-import { Add, Delete, Visibility, People, School, Book, TrendingUp, PersonAdd } from '@mui/icons-material';
+import { Add, Delete, Visibility, People, School, Book, TrendingUp, PersonAdd, VideoLibrary } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { courseService } from '../services/courseService';
 import { userService } from '../services/userService';
@@ -132,14 +132,24 @@ const SuperAdminDashboard: React.FC = () => {
         <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
           Panel de Super Administrador
         </Typography>
-        <Button
-          variant="contained"
-          startIcon={<Add />}
-          onClick={() => navigate('/admin/courses/create')}
-          sx={{ py: 1.5, px: 3 }}
-        >
-          Crear Nuevo Curso
-        </Button>
+        <Box sx={{ display: 'flex', gap: 2 }}>
+          <Button
+            variant="outlined"
+            startIcon={<VideoLibrary />}
+            onClick={() => navigate('/admin/resources')}
+            sx={{ borderColor: '#00E5FF', color: '#00E5FF' }}
+          >
+            Recursos
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<Add />}
+            onClick={() => navigate('/admin/courses/create')}
+            sx={{ py: 1.5, px: 3 }}
+          >
+            Crear Nuevo Curso
+          </Button>
+        </Box>
       </Box>
 
       {/* Estadísticas generales */}

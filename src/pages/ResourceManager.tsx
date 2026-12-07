@@ -40,6 +40,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { resourceService } from '../services/resourceService';
 import { Resource, ResourceType } from '../types/resource';
 import { useAuth } from '../context/AuthContext';
+import { getDashboardPath } from '../utils/authRoutes';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -66,6 +67,7 @@ const ResourceManager: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [selectedType, setSelectedType] = useState<ResourceType>('video');
+  const [pidiendoArchivo, setPendingFile] = useState<File | null>(null);
   const [resources, setResources] = useState<Resource[]>([]);
   const [loadError, setLoadError] = useState('');
 
@@ -85,48 +87,80 @@ const ResourceManager: React.FC = () => {
     cargarRecursos();
   }, [cargarRecursos]);
 
-  const allResources = resources.filter(
-    (resource) => resource.uploadedBy === (user?.id || ''),
-  );
-  const videoResources = resources.filter((resource) => resource.type === 'video');
-  const pdfResources = resources.filter((resource) => resource.type === 'pdf');
-  const imageResources = resources.filter((resource) => resource.type === 'image');
-  const fileResources = resources.filter((resource) => resource.type === 'file');
+  const courseResources = id
+    ? resources.filter((resource) => resource.courseId === id)
+    : resources;
+  const videoResources = courseResources.filter((resource) => resource.type === 'video');
+  const pdfResources = courseResources.filter((resource) => resource.type === 'pdf');
+  const imageResources = courseResources.filter((resource) => resource.type === 'image');
+  const fileResources = courseResources.filter((resource) => resource.type === 'file');
 
-  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
 
-    setUploading(true);
-    setUploadProgress(0);
+    if (file.size > 25 * 1024 * 1024) {
+      setLoadError('El archivo no debe superar los 25 MB.');
+      setPendingFile(null);
+      return;
+    }
 
-    // Simular progreso de subida
+    setLoadError('');
+    setPendingFile(file);
+  };
+
+  const handleUpload = async () => {
+    if (!pidiendoArchivo) {
+      setLoadError('Selecciona un archivo antes de subirlo.');
+      return;
+    }
+
+    setUploading(true);
+    setUploadProgress(10);
+
     const progressInterval = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev >= 90) {
-          clearInterval(progressInterval);
-          return 90;
-        }
-        return prev + 10;
-      });
-    }, 200);
+      setUploadProgress((prev) => (prev >= 90 ? 90 : prev + 10));
+    }, 250);
 
     try {
-      await resourceService.simulateFileUpload(file, selectedType, id, user?.id);
+      await resourceService.uploadFile(
+        pidiendoArchivo,
+        selectedType,
+        id,
+        user?.id,
+      );
       await cargarRecursos();
       setUploadProgress(100);
+      setPendingFile(null);
       setTimeout(() => {
         setUploading(false);
         setUploadDialog(false);
         setUploadProgress(0);
-      }, 500);
+      }, 400);
     } catch (error) {
       setUploading(false);
       setUploadProgress(0);
       setLoadError(
         error instanceof Error ? error.message : 'No se pudo subir el archivo.',
       );
+    } finally {
+      clearInterval(progressInterval);
     }
+  };
+
+  const closeUploadDialog = () => {
+    if (uploading) return;
+    setUploadDialog(false);
+    setPendingFile(null);
+    setUploadProgress(0);
+  };
+
+  const openUploadDialog = () => {
+    setPendingFile(null);
+    setUploadProgress(0);
+    setLoadError('');
+    setUploadDialog(true);
   };
 
   const handleDeleteResource = async (resourceId: string) => {
@@ -168,10 +202,14 @@ const ResourceManager: React.FC = () => {
     <Container maxWidth="lg" sx={{ py: 6 }}>
       <Button
         startIcon={<ArrowBack />}
-        onClick={() => navigate(`/admin/courses/${id}/content`)}
+        onClick={() =>
+          id
+            ? navigate(`/admin/courses/${id}/content`)
+            : navigate(getDashboardPath(user?.role))
+        }
         sx={{ mb: 3 }}
       >
-        Volver a Contenido
+        {id ? 'Volver a Contenido' : 'Volver al Panel'}
       </Button>
 
       {loadError && (
@@ -187,7 +225,7 @@ const ResourceManager: React.FC = () => {
         <Button
           variant="contained"
           startIcon={<Upload />}
-          onClick={() => setUploadDialog(true)}
+          onClick={openUploadDialog}
           sx={{ py: 1.5, px: 3 }}
         >
           Subir Recurso
@@ -204,7 +242,7 @@ const ResourceManager: React.FC = () => {
         </Tabs>
 
         <TabPanel value={tabValue} index={0}>
-          {allResources.length === 0 ? (
+          {courseResources.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 8 }}>
               <Upload sx={{ fontSize: 80, color: '#cbd5e1', mb: 3 }} />
               <Typography variant="h6" sx={{ mb: 2 }}>
@@ -216,7 +254,7 @@ const ResourceManager: React.FC = () => {
               <Button
                 variant="contained"
                 startIcon={<Upload />}
-                onClick={() => setUploadDialog(true)}
+                onClick={openUploadDialog}
               >
                 Subir Primer Recurso
               </Button>
@@ -235,7 +273,7 @@ const ResourceManager: React.FC = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {allResources.map((resource) => (
+                  {courseResources.map((resource) => (
                     <TableRow key={resource.id} hover>
                       <TableCell>
                         <Box
@@ -415,7 +453,7 @@ const ResourceManager: React.FC = () => {
       </Paper>
 
       {/* Dialog para subir recurso */}
-      <Dialog open={uploadDialog} onClose={() => setUploadDialog(false)} maxWidth="sm" fullWidth>
+      <Dialog open={uploadDialog} onClose={closeUploadDialog} maxWidth="sm" fullWidth>
         <DialogTitle>Subir Nuevo Recurso</DialogTitle>
         <DialogContent>
           <Box sx={{ mt: 2 }}>
@@ -461,20 +499,31 @@ const ResourceManager: React.FC = () => {
               <label htmlFor="file-upload">
                 <Upload sx={{ fontSize: 48, color: '#cbd5e1', mb: 2 }} />
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  {uploading ? 'Subiendo...' : 'Arrastra un archivo aquí o haz clic para seleccionar'}
+                  {uploading
+                    ? 'Subiendo...'
+                    : pidiendoArchivo
+                    ? pidiendoArchivo.name
+                    : 'Arrastra un archivo aquí o haz clic para seleccionar'}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Máximo 25 MB
                 </Typography>
                 {uploading && (
-                  <LinearProgress variant="determinate" value={uploadProgress} sx={{ maxWidth: 300, mx: 'auto' }} />
+                  <LinearProgress variant="determinate" value={uploadProgress} sx={{ maxWidth: 300, mx: 'auto', mt: 1 }} />
                 )}
               </label>
             </Box>
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setUploadDialog(false)} disabled={uploading}>
+          <Button onClick={closeUploadDialog} disabled={uploading}>
             Cancelar
           </Button>
-          <Button variant="contained" disabled={uploading}>
+          <Button
+            variant="contained"
+            onClick={handleUpload}
+            disabled={!pidiendoArchivo || uploading}
+          >
             {uploading ? 'Subiendo...' : 'Subir'}
           </Button>
         </DialogActions>
