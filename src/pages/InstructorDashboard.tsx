@@ -16,6 +16,7 @@ import {
   Chip,
   IconButton,
   Avatar,
+  Alert,
   LinearProgress,
   Tabs,
   Tab,
@@ -24,7 +25,7 @@ import {
   DialogContent,
   DialogActions,
 } from '@mui/material';
-import { Add, Book, People, TrendingUp, Visibility, Edit, VideoLibrary, School } from '@mui/icons-material';
+import { Add, Book, People, TrendingUp, Visibility, Edit, Delete, VideoLibrary, School } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { courseService } from '../services/courseService';
 import { userService } from '../services/userService';
@@ -32,6 +33,7 @@ import { inscripcionService } from '../services/inscripcionService';
 import { useAuth } from '../context/AuthContext';
 import { Student } from '../types/user';
 import { Inscripcion } from '../types/inscripcion';
+import { Course } from '../types/course';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -53,10 +55,20 @@ const InstructorDashboard: React.FC = () => {
   const { user } = useAuth();
   const [tabValue, setTabValue] = useState(0);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
+  const [deletingCourse, setDeletingCourse] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  // Fuerza recalcular la lista de cursos después de eliminar uno.
+  const [, setCourseRevision] = useState(0);
 
-  // Obtener cursos del instructor actual
+  // Obtener cursos del instructor actual (por id y, si falta, por nombre).
   const allCourses = courseService.getAllCourses();
-  const instructorCourses = allCourses.filter((course) => course.instructor === `${user?.firstName} ${user?.lastName}`);
+  const instructorName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim();
+  const instructorCourses = allCourses.filter((course) =>
+    user?.id && course.instructorId
+      ? course.instructorId === user.id
+      : course.instructor === instructorName,
+  );
 
   // Obtener estudiantes de los cursos del instructor
   const allStudents = userService.getStudents();
@@ -81,6 +93,38 @@ const InstructorDashboard: React.FC = () => {
       enrollments.reduce((sum, inscripcion) => sum + inscripcion.progreso, 0) /
         enrollments.length,
     );
+  };
+
+  const openDeleteDialog = (course: Course) => {
+    setDeleteError('');
+    setDeletingCourse(false);
+    setDeleteTarget(course);
+  };
+
+  const closeDeleteDialog = () => {
+    if (deletingCourse) return;
+    setDeleteTarget(null);
+    setDeleteError('');
+  };
+
+  const confirmDeleteCourse = async () => {
+    if (!deleteTarget) return;
+
+    setDeletingCourse(true);
+    setDeleteError('');
+    try {
+      await courseService.deleteCourse(deleteTarget.id);
+      setCourseRevision((revision) => revision + 1);
+      setDeleteTarget(null);
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo eliminar el curso. Inténtalo de nuevo.',
+      );
+    } finally {
+      setDeletingCourse(false);
+    }
   };
 
   const totalStudents = instructorStudents.length;
@@ -262,6 +306,14 @@ const InstructorDashboard: React.FC = () => {
                       >
                         Editar
                       </Button>
+                      <IconButton
+                        size="small"
+                        color="error"
+                        title="Eliminar curso"
+                        onClick={() => openDeleteDialog(course)}
+                      >
+                        <Delete fontSize="small" />
+                      </IconButton>
                     </Box>
                   </CardContent>
                 </Card>
@@ -398,6 +450,44 @@ const InstructorDashboard: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setSelectedStudent(null)}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Confirmación para eliminar un curso propio */}
+      <Dialog
+        open={!!deleteTarget}
+        onClose={closeDeleteDialog}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Eliminar curso</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            ¿Seguro que quieres eliminar <strong>{deleteTarget?.title}</strong>?
+            Esta acción no se puede deshacer y el curso dejará de estar
+            disponible para los estudiantes.
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+            Solo puedes eliminar cursos creados por ti.
+          </Typography>
+          {deleteError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setDeleteError('')}>
+              {deleteError}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeDeleteDialog} disabled={deletingCourse}>
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={confirmDeleteCourse}
+            disabled={deletingCourse}
+          >
+            {deletingCourse ? 'Eliminando...' : 'Eliminar curso'}
+          </Button>
         </DialogActions>
       </Dialog>
     </Container>

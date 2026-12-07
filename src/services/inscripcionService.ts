@@ -291,6 +291,48 @@ export const inscripcionService = {
     return nueva;
   },
 
+  /** Cancela la inscripción de un estudiante en un curso. */
+  salirDelCurso: async (usuarioId: string, cursoId: string): Promise<boolean> => {
+    if (isApiEnabled()) {
+      await apiRequest<unknown>(
+        `/usuarios/${usuarioId}/inscripciones/${cursoId}`,
+        { method: 'DELETE' },
+      );
+
+      const inscripciones = leer();
+      guardar(
+        inscripciones.map((inscripcion) =>
+          inscripcion.usuarioId === usuarioId && inscripcion.cursoId === cursoId
+            ? {
+                ...inscripcion,
+                estado: 'cancelada' as EstadoInscripcion,
+                fechaActualizacion: now(),
+              }
+            : inscripcion,
+        ),
+      );
+      return true;
+    }
+
+    const inscripciones = leer();
+    let encontrada = false;
+    const actualizadas = inscripciones.map((inscripcion) => {
+      if (inscripcion.usuarioId !== usuarioId || inscripcion.cursoId !== cursoId) {
+        return inscripcion;
+      }
+      encontrada = true;
+      return {
+        ...inscripcion,
+        estado: 'cancelada' as EstadoInscripcion,
+        fechaActualizacion: now(),
+      };
+    });
+
+    if (!encontrada) return false;
+    guardar(actualizadas);
+    return true;
+  },
+
   actualizarProgreso: async (id: string, progreso: number): Promise<Inscripcion | null> => {
     if (isApiEnabled()) {
       const updated = await apiRequest<unknown>(`/inscripciones/${id}`, {

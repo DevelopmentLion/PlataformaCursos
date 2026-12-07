@@ -6,6 +6,7 @@ import {
   Card,
   CardContent,
   Avatar,
+  Alert,
   Button,
   Chip,
   LinearProgress,
@@ -110,6 +111,11 @@ const Dashboard: React.FC = () => {
   const [certFullName, setCertFullName] = React.useState('');
   const [certNameError, setCertNameError] = React.useState('');
   const [certResult, setCertResult] = React.useState<CertificateRecord | null>(null);
+  const [unenrollCourse, setUnenrollCourse] = React.useState<Course | null>(null);
+  const [unenrollSaving, setUnenrollSaving] = React.useState(false);
+  const [unenrollError, setUnenrollError] = React.useState('');
+  // Fuerza recalcular las inscripciones después de salir de un curso.
+  const [, setEnrollmentRevision] = React.useState(0);
 
   const handleLogout = () => {
     logout();
@@ -197,6 +203,39 @@ const Dashboard: React.FC = () => {
     setCertFullName('');
     setCertNameError('');
     setCertDialog(true);
+  };
+
+  const openUnenrollDialog = (course: Course) => {
+    setUnenrollError('');
+    setUnenrollSaving(false);
+    setUnenrollCourse(course);
+  };
+
+  const closeUnenrollDialog = () => {
+    if (unenrollSaving) return;
+    setUnenrollCourse(null);
+    setUnenrollError('');
+  };
+
+  const handleConfirmUnenroll = async () => {
+    if (!user || !unenrollCourse) return;
+
+    setUnenrollSaving(true);
+    setUnenrollError('');
+    try {
+      const ok = await inscripcionService.salirDelCurso(user.id, unenrollCourse.id);
+      if (!ok) throw new Error('No se encontró tu inscripción en este curso.');
+      setEnrollmentRevision((revision) => revision + 1);
+      setUnenrollCourse(null);
+    } catch (error) {
+      setUnenrollError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo salir del curso. Inténtalo de nuevo.',
+      );
+    } finally {
+      setUnenrollSaving(false);
+    }
   };
 
   const validateFullName = (name: string): string => {
@@ -478,6 +517,17 @@ const Dashboard: React.FC = () => {
                       />
                     </Box>
 
+                    <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<Logout />}
+                        onClick={() => openUnenrollDialog(course)}
+                      >
+                        Salir del curso
+                      </Button>
+                    </Box>
+
                     {expandedCourse === course.id && (
                       <Box sx={{ mt: 3 }}>
                         <Divider sx={{ mb: 3, borderColor: '#333' }} />
@@ -556,6 +606,15 @@ const Dashboard: React.FC = () => {
                         size="small"
                       >
                         Descargar Constancia
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        startIcon={<Logout />}
+                        sx={{ ml: 1 }}
+                        onClick={() => openUnenrollDialog(course)}
+                      >
+                        Salir del curso
                       </Button>
                     </Box>
                     <IconButton onClick={() => toggleCourseExpansion(course.id)}>
@@ -683,6 +742,41 @@ const Dashboard: React.FC = () => {
             }}
           >
             Consultar constancia
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog para salir de un curso */}
+      <Dialog
+        open={!!unenrollCourse}
+        onClose={closeUnenrollDialog}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Salir del curso</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            ¿Seguro que quieres salir de{' '}
+            <strong>{unenrollCourse?.title}</strong>? El curso dejará de
+            aparecer en tu panel y tu progreso ya no se mostrará.
+          </Typography>
+          {unenrollError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setUnenrollError('')}>
+              {unenrollError}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeUnenrollDialog} disabled={unenrollSaving}>
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmUnenroll}
+            disabled={unenrollSaving}
+          >
+            {unenrollSaving ? 'Saliendo...' : 'Sí, salir del curso'}
           </Button>
         </DialogActions>
       </Dialog>

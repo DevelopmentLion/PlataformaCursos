@@ -22,6 +22,7 @@ import {
   Tabs,
   Tab,
   Avatar,
+  Alert,
   Switch,
 } from '@mui/material';
 import { Add, Delete, Visibility, People, School, Book, TrendingUp, PersonAdd, VideoLibrary } from '@mui/icons-material';
@@ -57,6 +58,8 @@ const SuperAdminDashboard: React.FC = () => {
     id: '',
     name: '',
   });
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [roleDialog, setRoleDialog] = useState<{ open: boolean; type: 'instructor' | 'student'; id: string; name: string }>({
     open: false,
     type: 'instructor',
@@ -73,18 +76,38 @@ const SuperAdminDashboard: React.FC = () => {
     .getAll()
     .filter((inscripcion) => inscripcion.estado !== 'cancelada').length;
 
+  const closeDeleteDialog = () => {
+    if (deleting) return;
+    setDeleteDialog({ open: false, type: 'course', id: '', name: '' });
+    setDeleteError('');
+  };
+
   const handleDelete = (type: 'course' | 'user', id: string, name: string) => {
+    setDeleteError('');
+    setDeleting(false);
     setDeleteDialog({ open: true, type, id, name });
   };
 
   const confirmDelete = async () => {
-    if (deleteDialog.type === 'course') {
-      await courseService.deleteCourse(deleteDialog.id);
-    } else {
-      await userService.deleteUser(deleteDialog.id);
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      if (deleteDialog.type === 'course') {
+        await courseService.deleteCourse(deleteDialog.id);
+      } else {
+        await userService.deleteUser(deleteDialog.id);
+      }
+      setDeleteDialog({ open: false, type: 'course', id: '', name: '' });
+      setUsersRevision((revision) => revision + 1);
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo eliminar. Inténtalo de nuevo.',
+      );
+    } finally {
+      setDeleting(false);
     }
-    setDeleteDialog({ open: false, type: 'course', id: '', name: '' });
-    setUsersRevision((revision) => revision + 1);
   };
 
   const handleToggleUserStatus = async (userId: string) => {
@@ -436,15 +459,25 @@ const SuperAdminDashboard: React.FC = () => {
       </Paper>
 
       {/* Dialog de confirmación de eliminación */}
-      <Dialog open={deleteDialog.open} onClose={() => setDeleteDialog({ open: false, type: 'course', id: '', name: '' })}>
+      <Dialog open={deleteDialog.open} onClose={closeDeleteDialog}>
         <DialogTitle>Confirmar Eliminación</DialogTitle>
         <DialogContent>
           ¿Estás seguro de que deseas eliminar {deleteDialog.type === 'course' ? 'el curso' : 'el usuario'} "{deleteDialog.name}"? Esta acción no se puede deshacer.
+          {deleteDialog.type === 'course' && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              Como super administrador puedes eliminar cualquier curso.
+            </Typography>
+          )}
+          {deleteError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setDeleteError('')}>
+              {deleteError}
+            </Alert>
+          )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteDialog({ open: false, type: 'course', id: '', name: '' })}>Cancelar</Button>
-          <Button onClick={confirmDelete} color="error" variant="contained">
-            Eliminar
+          <Button onClick={closeDeleteDialog} disabled={deleting}>Cancelar</Button>
+          <Button onClick={confirmDelete} color="error" variant="contained" disabled={deleting}>
+            {deleting ? 'Eliminando...' : 'Eliminar'}
           </Button>
         </DialogActions>
       </Dialog>

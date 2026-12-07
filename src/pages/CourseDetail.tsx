@@ -16,6 +16,10 @@ import {
   Alert,
   LinearProgress,
   Avatar,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle } from '@mui/icons-material';
 import { courseService } from '../services/courseService';
@@ -33,6 +37,11 @@ const CourseDetail: React.FC = () => {
   const course = courseService.getCourseById(id || '');
   const { addToCart, toggleSaveCourse, isCourseSaved } = useCart();
   const [contenido, setContenido] = useState<CursoContenido | null>(null);
+  const [unenrollDialog, setUnenrollDialog] = useState(false);
+  const [unenrolling, setUnenrolling] = useState(false);
+  const [unenrollError, setUnenrollError] = useState('');
+  // Fuerza recalcular la inscripción después de salir del curso.
+  const [, setEnrollmentRevision] = useState(0);
 
   useEffect(() => {
     if (!id) return;
@@ -76,6 +85,27 @@ const CourseDetail: React.FC = () => {
     }
 
     navigate(getDashboardPath(user.role));
+  };
+
+  const handleUnenroll = async () => {
+    if (!course || !user) return;
+
+    setUnenrolling(true);
+    setUnenrollError('');
+    try {
+      const ok = await inscripcionService.salirDelCurso(user.id, course.id);
+      if (!ok) throw new Error('No se encontró tu inscripción en este curso.');
+      setEnrollmentRevision((revision) => revision + 1);
+      setUnenrollDialog(false);
+    } catch (error) {
+      setUnenrollError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo salir del curso. Inténtalo de nuevo.',
+      );
+    } finally {
+      setUnenrolling(false);
+    }
   };
 
   const handleToggleSave = () => {
@@ -192,6 +222,19 @@ const CourseDetail: React.FC = () => {
                         onClick={() => navigate(getDashboardPath(user?.role))}
                       >
                         Ir a mis cursos
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        color="error"
+                        fullWidth
+                        size="large"
+                        sx={{ mt: 1 }}
+                        onClick={() => {
+                          setUnenrollError('');
+                          setUnenrollDialog(true);
+                        }}
+                      >
+                        Salir del curso
                       </Button>
                     </Box>
                   ) : (
@@ -387,6 +430,40 @@ const CourseDetail: React.FC = () => {
           </Box>
         </Box>
       </Container>
+
+      <Dialog
+        open={unenrollDialog}
+        onClose={() => !unenrolling && setUnenrollDialog(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Salir del curso</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            ¿Seguro que quieres salir de <strong>{course.title}</strong>? El
+            curso dejará de aparecer en tu panel y tu progreso ya no se
+            mostrará.
+          </Typography>
+          {unenrollError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setUnenrollError('')}>
+              {unenrollError}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnenrollDialog(false)} disabled={unenrolling}>
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleUnenroll}
+            disabled={unenrolling}
+          >
+            {unenrolling ? 'Saliendo...' : 'Sí, salir del curso'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };
