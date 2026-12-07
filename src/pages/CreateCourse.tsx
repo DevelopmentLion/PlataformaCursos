@@ -318,8 +318,13 @@ const CreateCourse: React.FC = () => {
         );
 
         // Refresca la caché para que las tarjetas y una nueva edición
-        // muestren las secciones y lecciones actualizadas.
-        await courseService.refreshFromApi();
+        // muestren las secciones y lecciones actualizadas. Un fallo aquí no
+        // invalida el guardado que ya se completó.
+        try {
+          await courseService.refreshFromApi();
+        } catch {
+          // La edición ya se guardó; se conserva la caché anterior.
+        }
 
         navigate(getBackPath());
       } catch (updateError) {
