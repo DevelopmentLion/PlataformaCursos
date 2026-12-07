@@ -30,6 +30,12 @@ export const normalizeCourse = (raw: unknown): Course => {
   const sections =
     readField<unknown[]>(item, 'sections') ?? readField<unknown[]>(item, 'secciones');
   const levelRaw = readField<string>(item, 'level') ?? readField<string>(item, 'nivel');
+  const instructorLanguages =
+    readField<unknown[]>(item, 'instructorLanguages') ??
+    readField<unknown[]>(item, 'instructor_languages');
+  const instructorCertifications =
+    readField<unknown[]>(item, 'instructorCertifications') ??
+    readField<unknown[]>(item, 'instructor_certifications');
 
   return {
     id: toId(readField(item, 'id')),
@@ -38,6 +44,59 @@ export const normalizeCourse = (raw: unknown): Course => {
       readField(item, 'description') ?? readField(item, 'descripcion') ?? '',
     ),
     instructor: String(readField(item, 'instructor') ?? ''),
+    instructorId: toId(
+      readField(item, 'instructorId') ?? readField(item, 'instructor_id'),
+    ) || undefined,
+    instructorAvatar:
+      readField<string>(item, 'instructorAvatar') ??
+      readField<string>(item, 'instructor_avatar'),
+    instructorEmail:
+      readField<string>(item, 'instructorEmail') ??
+      readField<string>(item, 'instructor_email'),
+    instructorBio:
+      readField<string>(item, 'instructorBio') ??
+      readField<string>(item, 'instructor_bio'),
+    instructorAcademicTitle:
+      readField<string>(item, 'instructorAcademicTitle') ??
+      readField<string>(item, 'instructor_academic_title'),
+    instructorSpecialization:
+      readField<string>(item, 'instructorSpecialization') ??
+      readField<string>(item, 'instructor_specialization'),
+    instructorInstitution:
+      readField<string>(item, 'instructorInstitution') ??
+      readField<string>(item, 'instructor_institution'),
+    instructorDegree:
+      readField<string>(item, 'instructorDegree') ??
+      readField<string>(item, 'instructor_degree'),
+    instructorExperience:
+      readField<string>(item, 'instructorExperience') ??
+      readField<string>(item, 'instructor_experience'),
+    instructorLocation:
+      readField<string>(item, 'instructorLocation') ??
+      readField<string>(item, 'instructor_location'),
+    instructorLinkedin:
+      readField<string>(item, 'instructorLinkedin') ??
+      readField<string>(item, 'instructor_linkedin'),
+    instructorWebsite:
+      readField<string>(item, 'instructorWebsite') ??
+      readField<string>(item, 'instructor_website'),
+    instructorLanguages: Array.isArray(instructorLanguages)
+      ? instructorLanguages.map((language) => String(language))
+      : [],
+    instructorCertifications: Array.isArray(instructorCertifications)
+      ? instructorCertifications.map((certification) => String(certification))
+      : [],
+    instructorRating: toNumber(
+      readField(item, 'instructorRating') ?? readField(item, 'instructor_rating'),
+    ),
+    instructorCoursesCount: toNumber(
+      readField(item, 'instructorCoursesCount') ??
+        readField(item, 'instructor_courses_count'),
+    ),
+    instructorStudentsCount: toNumber(
+      readField(item, 'instructorStudentsCount') ??
+        readField(item, 'instructor_students_count'),
+    ),
     thumbnail: String(
       readField(item, 'thumbnail') ?? readField(item, 'portada_url') ?? '',
     ),

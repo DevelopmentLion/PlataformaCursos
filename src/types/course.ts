@@ -19,6 +19,24 @@ export interface Course {
   learningObjectives: string[];
   sections: CourseSection[];
   fullDescription: string;
+  /** Datos ampliados del instructor dueño del curso (si el backend los envía). */
+  instructorId?: string;
+  instructorAvatar?: string;
+  instructorEmail?: string;
+  instructorBio?: string;
+  instructorAcademicTitle?: string;
+  instructorSpecialization?: string;
+  instructorInstitution?: string;
+  instructorDegree?: string;
+  instructorExperience?: string;
+  instructorLocation?: string;
+  instructorLinkedin?: string;
+  instructorWebsite?: string;
+  instructorLanguages?: string[];
+  instructorCertifications?: string[];
+  instructorRating?: number;
+  instructorCoursesCount?: number;
+  instructorStudentsCount?: number;
 }
 
 export interface CourseSection {

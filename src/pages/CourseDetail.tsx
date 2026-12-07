@@ -15,6 +15,7 @@ import {
   IconButton,
   Alert,
   LinearProgress,
+  Avatar,
 } from '@mui/material';
 import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle } from '@mui/icons-material';
 import { courseService } from '../services/courseService';
@@ -306,33 +307,50 @@ const CourseDetail: React.FC = () => {
                   Instructor
                 </Typography>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
-                  <Box
-                    sx={{
-                      width: 50,
-                      height: 50,
-                      borderRadius: '50%',
-                      backgroundColor: '#1e3a8a',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'white',
-                      fontWeight: 'bold',
-                    }}
+                  <Avatar
+                    src={course.instructorAvatar}
+                    sx={{ width: 56, height: 56, bgcolor: '#1e3a8a', fontWeight: 'bold' }}
                   >
                     {course.instructor.charAt(0)}
+                  </Avatar>
+                  <Box>
+                    <Typography variant="body1" sx={{ fontWeight: 'bold' }}>
+                      {course.instructor}
+                    </Typography>
+                    {(course.instructorAcademicTitle || course.instructorSpecialization) && (
+                      <Typography variant="body2" color="text.secondary">
+                        {[course.instructorAcademicTitle, course.instructorSpecialization]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Typography>
+                    )}
                   </Box>
-                  <Typography variant="body1" sx={{ fontWeight: 'bold' }}>
-                    {course.instructor}
-                  </Typography>
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  Experto en desarrollo con más de 10 años de experiencia. Ha enseñado a miles de
-                  estudiantes en todo el mundo.
+                  {course.instructorBio ||
+                    'Instructor en EDUNOVA. Comparte su experiencia para ayudarte a dominar nuevas habilidades.'}
                 </Typography>
+                {course.instructorInstitution && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {course.instructorInstitution}
+                  </Typography>
+                )}
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                  <Chip icon={<Star />} label={`4.8 Rating`} size="small" />
-                  <Chip icon={<School />} label="12,345 Estudiantes" size="small" />
-                  <Chip icon={<PlayCircle />} label="8 Cursos" size="small" />
+                  <Chip
+                    icon={<Star />}
+                    label={`${(course.instructorRating ?? 0).toFixed(1)} Rating`}
+                    size="small"
+                  />
+                  <Chip
+                    icon={<School />}
+                    label={`${(course.instructorStudentsCount ?? 0).toLocaleString()} Estudiantes`}
+                    size="small"
+                  />
+                  <Chip
+                    icon={<PlayCircle />}
+                    label={`${course.instructorCoursesCount ?? 0} Cursos`}
+                    size="small"
+                  />
                 </Box>
               </CardContent>
             </Card>
