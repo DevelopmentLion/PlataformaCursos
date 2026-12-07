@@ -317,6 +317,10 @@ const CreateCourse: React.FC = () => {
           })),
         );
 
+        // Refresca la caché para que las tarjetas y una nueva edición
+        // muestren las secciones y lecciones actualizadas.
+        await courseService.refreshFromApi();
+
         navigate(getBackPath());
       } catch (updateError) {
         setError(
