@@ -12,6 +12,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Cart from './pages/Cart';
+import PaymentCheckout from './pages/PaymentCheckout';
 import PaymentResult from './pages/PaymentResult';
 import CreateCourse from './pages/CreateCourse';
 import CourseContentManager from './pages/CourseContentManager';
@@ -97,6 +98,7 @@ function App() {
               />
               <Route path="/cart" element={<Cart />} />
               <Route path="/pago/resultado" element={<PaymentResult />} />
+              <Route path="/pago/:orderId" element={<PaymentCheckout />} />
               {/* Compatibilidad: /admin lleva al panel que corresponde al rol */}
               <Route path="/admin" element={<DashboardRedirect />} />
               <Route

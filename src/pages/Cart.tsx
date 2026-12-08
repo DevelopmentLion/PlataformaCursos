@@ -75,12 +75,12 @@ const Cart: React.FC = () => {
         return;
       }
 
-      const preference = await paymentService.createCheckoutPreference(
+      const order = await paymentService.createOrder(
         paidItems.map((item) => item.id),
       );
 
-      // El carrito se vacía hasta que el webhook confirme el pago.
-      window.location.assign(preference.initPoint);
+      // El carrito se vacía hasta que el backend confirme el pago.
+      navigate(`/pago/${order.orderId}`);
     } catch (error) {
       setProcessing(false);
       alert(
@@ -199,7 +199,7 @@ const Cart: React.FC = () => {
               disabled={processing}
               sx={{ py: 1.5, mb: 2 }}
             >
-              {processing ? 'Redirigiendo a Mercado Pago...' : 'Proceder al pago'}
+              {processing ? 'Preparando el pago...' : 'Proceder al pago'}
             </Button>
 
             {paymentService.isEnabled() && (

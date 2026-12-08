@@ -14,6 +14,7 @@ import {
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineRounded';
 import ScheduleIcon from '@mui/icons-material/Schedule';
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { inscripcionService } from '../services/inscripcionService';
@@ -97,6 +98,18 @@ const STATUS_LABELS: Record<PaymentOrderStatus, string> = {
   cancelled: 'Cancelado',
   refunded: 'Reembolsado',
   charged_back: 'Contracargo',
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  oxxo: 'OXXO',
+  paycash: '7-Eleven / Paycash',
+  visa: 'Visa',
+  master: 'Mastercard',
+  amex: 'American Express',
+  debvisa: 'Visa débito',
+  debmaster: 'Mastercard débito',
+  banamex: 'Banamex',
+  bancomer: 'BBVA Bancomer',
 };
 
 const formatAmount = (amountCents: number, currency: string): string =>
@@ -183,6 +196,15 @@ const PaymentResult: React.FC = () => {
   const StatusIcon = info.icon;
   const statusColor: StatusColor = info.color;
 
+  const hasVoucher = Boolean(order?.externalResourceUrl);
+  const voucherMethod = order?.paymentMethodId
+    ? PAYMENT_METHOD_LABELS[order.paymentMethodId] ?? order.paymentMethodId
+    : '';
+  const displayMessage =
+    currentStatus === 'in_process' && hasVoucher
+      ? 'Tu pago está pendiente de confirmación. Los cursos se habilitarán automáticamente cuando Mercado Pago lo apruebe.'
+      : info.message;
+
   return (
     <Container maxWidth="sm" sx={{ py: 8 }}>
       <Paper elevation={3} sx={{ p: { xs: 3, sm: 5 }, textAlign: 'center' }}>
@@ -200,7 +222,7 @@ const PaymentResult: React.FC = () => {
           {info.title}
         </Typography>
         <Typography color="text.secondary" sx={{ mb: 3 }}>
-          {info.message}
+          {displayMessage}
         </Typography>
 
         {!order && !error && (
@@ -285,6 +307,39 @@ const PaymentResult: React.FC = () => {
                 color={statusColor === 'default' ? 'default' : statusColor}
               />
             </Box>
+
+            {order.externalResourceUrl &&
+              (currentStatus === 'in_process' || currentStatus === 'pending') && (
+                <Alert
+                  severity="info"
+                  icon={<ReceiptLongIcon />}
+                  sx={{ mt: 3, textAlign: 'left' }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      href={order.externalResourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Abrir
+                    </Button>
+                  }
+                >
+                  <Typography variant="subtitle2" sx={{ fontWeight: 'bold' }}>
+                    {order.paymentTypeId === 'atm'
+                      ? 'Referencia para pago en cajero'
+                      : `Comprobante${
+                          voucherMethod ? ` · ${voucherMethod}` : ''
+                        }`}
+                  </Typography>
+                  <Typography variant="body2">
+                    {order.paymentTypeId === 'atm'
+                      ? 'Acude al cajero indicado y realiza el pago con tu referencia. Conserva el comprobante.'
+                      : 'Presenta este comprobante en la tienda de conveniencia. Conserva tu ficha hasta que el pago se confirme.'}
+                  </Typography>
+                </Alert>
+              )}
           </Box>
         )}
 
@@ -305,9 +360,24 @@ const PaymentResult: React.FC = () => {
             </Button>
           )}
 
-          {(currentStatus === 'rejected' || currentStatus === 'cancelled') && (
-            <Button variant="contained" onClick={() => navigate('/cart')}>
+          {currentStatus === 'rejected' && (
+            <Button
+              variant="contained"
+              onClick={() => navigate(order ? `/pago/${order.id}` : '/cart')}
+            >
               Reintentar pago
+            </Button>
+          )}
+
+          {currentStatus === 'cancelled' && (
+            <Button variant="contained" onClick={() => navigate('/cart')}>
+              Volver al carrito
+            </Button>
+          )}
+
+          {(currentStatus === 'pending' || currentStatus === 'in_process') && (
+            <Button variant="outlined" onClick={() => window.location.reload()}>
+              Actualizar estado
             </Button>
           )}
 
