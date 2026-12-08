@@ -811,6 +811,9 @@ CREATE TABLE IF NOT EXISTS payment_orders (
   status_detail       TEXT,
   mp_preference_id    TEXT,
   mp_payment_id       TEXT,
+  payment_method_id   TEXT,
+  payment_type_id     TEXT,
+  external_resource_url TEXT,
   external_reference  TEXT            NOT NULL,
 
   created_at          TEXT            NOT NULL DEFAULT CURRENT_TIMESTAMP,
