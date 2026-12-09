@@ -44,10 +44,182 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { courseService } from '../services/courseService';
 import { resourceService } from '../services/resourceService';
 import { courseContentService } from '../services/courseContentService';
+import LessonContent from '../components/LessonContent';
 import { ContentType } from '../types/content';
-import { CursoContenido } from '../types/cursoContenido';
+import {
+  CursoContenido,
+  PonderacionSeccionInput,
+} from '../types/cursoContenido';
 import { Resource } from '../types/resource';
 import { useAuth } from '../context/AuthContext';
+
+const PERCENTAGE_TOLERANCE = 0.01;
+
+const redondearPorcentaje = (value: number): number =>
+  Math.round(value * 100) / 100;
+
+interface PonderacionEditorLeccion {
+  id: string;
+  titulo: string;
+  porcentaje: number;
+}
+
+interface PonderacionEditorSeccion {
+  id: string;
+  titulo: string;
+  porcentaje: number;
+  lecciones: PonderacionEditorLeccion[];
+}
+
+const crearPonderacionEditor = (
+  contenido: CursoContenido | null,
+): PonderacionEditorSeccion[] =>
+  (contenido?.secciones ?? []).map((seccion) => ({
+    id: seccion.id,
+    titulo: seccion.titulo,
+    porcentaje: Number(seccion.porcentaje ?? 0),
+    lecciones: seccion.lecciones.map((leccion) => ({
+      id: leccion.id,
+      titulo: leccion.titulo,
+      porcentaje: Number(leccion.porcentaje ?? 0),
+    })),
+  }));
+
+/** Reparte 100% en partes iguales, ajustando la última para evitar decimales. */
+const repartirPorcentajes = (cantidad: number): number[] => {
+  if (cantidad <= 0) return [];
+  const base = redondearPorcentaje(100 / cantidad);
+  return Array.from({ length: cantidad }, (_, index) =>
+    index === cantidad - 1
+      ? redondearPorcentaje(100 - base * (cantidad - 1))
+      : base,
+  );
+};
+
+const sumaPorcentajes = (valores: number[]): number =>
+  redondearPorcentaje(
+    valores.reduce((total, valor) => total + Number(valor || 0), 0),
+  );
+
+const sumaCercaDeCien = (valores: number[]): boolean =>
+  Math.abs(sumaPorcentajes(valores) - 100) <= PERCENTAGE_TOLERANCE;
+
+/** Reparte el peso del curso solo entre las secciones que tienen lecciones. */
+const distribuirSeccionesEditor = (
+  secciones: PonderacionEditorSeccion[],
+): PonderacionEditorSeccion[] => {
+  const conLecciones = secciones.filter(
+    (seccion) => seccion.lecciones.length > 0,
+  );
+  if (conLecciones.length === 0) return secciones;
+
+  const valores = repartirPorcentajes(conLecciones.length);
+  let indice = 0;
+
+  return secciones.map((seccion) => {
+    if (seccion.lecciones.length === 0) {
+      return { ...seccion, porcentaje: 0 };
+    }
+    return { ...seccion, porcentaje: valores[indice++] };
+  });
+};
+
+const distribuirLeccionesEditor = (
+  secciones: PonderacionEditorSeccion[],
+  seccionId: string,
+): PonderacionEditorSeccion[] =>
+  secciones.map((seccion) => {
+    if (seccion.id !== seccionId) return seccion;
+    const valores = repartirPorcentajes(seccion.lecciones.length);
+    return {
+      ...seccion,
+      lecciones: seccion.lecciones.map((leccion, index) => ({
+        ...leccion,
+        porcentaje: valores[index],
+      })),
+    };
+  });
+
+const distribuirTodoEditor = (
+  secciones: PonderacionEditorSeccion[],
+): PonderacionEditorSeccion[] =>
+  distribuirSeccionesEditor(secciones).map((seccion) => {
+    const valores = repartirPorcentajes(seccion.lecciones.length);
+    return {
+      ...seccion,
+      lecciones: seccion.lecciones.map((leccion, index) => ({
+        ...leccion,
+        porcentaje: valores[index],
+      })),
+    };
+  });
+
+const validarPonderacion = (
+  secciones: PonderacionEditorSeccion[],
+): string | null => {
+  if (secciones.length === 0) {
+    return 'Agrega al menos una sección con lecciones antes de guardar.';
+  }
+
+  for (const seccion of secciones) {
+    if (
+      !Number.isFinite(seccion.porcentaje) ||
+      seccion.porcentaje < 0 ||
+      seccion.porcentaje > 100
+    ) {
+      return `El porcentaje de la sección "${seccion.titulo}" debe estar entre 0 y 100.`;
+    }
+  }
+
+  if (!sumaCercaDeCien(secciones.map((seccion) => seccion.porcentaje))) {
+    return `Los porcentajes de las secciones suman ${sumaPorcentajes(
+      secciones.map((seccion) => seccion.porcentaje),
+    )}%. Deben sumar 100%.`;
+  }
+
+  for (const seccion of secciones) {
+    if (seccion.lecciones.length === 0) {
+      if (seccion.porcentaje > 0) {
+        return `La sección "${seccion.titulo}" no tiene lecciones. Asígnale 0% o agrega al menos una lección.`;
+      }
+      continue;
+    }
+
+    for (const leccion of seccion.lecciones) {
+      if (
+        !Number.isFinite(leccion.porcentaje) ||
+        leccion.porcentaje < 0 ||
+        leccion.porcentaje > 100
+      ) {
+        return `El porcentaje de la lección "${leccion.titulo}" debe estar entre 0 y 100.`;
+      }
+    }
+
+    if (
+      !sumaCercaDeCien(
+        seccion.lecciones.map((leccion) => leccion.porcentaje),
+      )
+    ) {
+      return `Las lecciones de la sección "${seccion.titulo}" suman ${sumaPorcentajes(
+        seccion.lecciones.map((leccion) => leccion.porcentaje),
+      )}%. Deben sumar 100%.`;
+    }
+  }
+
+  return null;
+};
+
+const aPonderacionPayload = (
+  secciones: PonderacionEditorSeccion[],
+): PonderacionSeccionInput[] =>
+  secciones.map((seccion) => ({
+    id: seccion.id,
+    porcentaje: redondearPorcentaje(seccion.porcentaje),
+    lecciones: seccion.lecciones.map((leccion) => ({
+      id: leccion.id,
+      porcentaje: redondearPorcentaje(leccion.porcentaje),
+    })),
+  }));
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -92,6 +264,11 @@ const CourseContentManager: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const [ponderacion, setPonderacion] = useState<PonderacionEditorSeccion[]>([]);
+  const [ponderacionError, setPonderacionError] = useState('');
+  const [ponderacionSuccess, setPonderacionSuccess] = useState('');
+  const [guardandoPonderacion, setGuardandoPonderacion] = useState(false);
+
   const [newLesson, setNewLesson] = useState({
     title: '',
     sectionId: '',
@@ -107,20 +284,22 @@ const CourseContentManager: React.FC = () => {
 
   const [useExistingResource, setUseExistingResource] = useState(false);
 
-  const cargarContenido = useCallback(async () => {
-    if (!id) return;
+  const cargarContenido = useCallback(async (): Promise<CursoContenido | null> => {
+    if (!id) return null;
 
     setLoading(true);
     try {
       const data = await courseContentService.getContenidoCurso(id);
       setContenido(data);
       setError('');
+      return data;
     } catch (loadError) {
       setError(
         loadError instanceof Error
           ? loadError.message
           : 'No se pudo cargar el contenido del curso.',
       );
+      return null;
     } finally {
       setLoading(false);
     }
@@ -129,6 +308,10 @@ const CourseContentManager: React.FC = () => {
   useEffect(() => {
     cargarContenido();
   }, [cargarContenido]);
+
+  useEffect(() => {
+    setPonderacion(crearPonderacionEditor(contenido));
+  }, [contenido]);
 
   useEffect(() => {
     let cancelled = false;
@@ -153,17 +336,85 @@ const CourseContentManager: React.FC = () => {
     (resource) => resource.type === newContent.type,
   );
 
+  const ponderacionGuardadaValida =
+    !contenido || validarPonderacion(crearPonderacionEditor(contenido)) === null;
+
+  const persistirPonderacion = async (
+    editor: PonderacionEditorSeccion[],
+  ): Promise<boolean> => {
+    if (!id) return false;
+
+    const validation = validarPonderacion(editor);
+    if (validation) {
+      setPonderacionError(validation);
+      setPonderacionSuccess('');
+      return false;
+    }
+
+    setGuardandoPonderacion(true);
+    try {
+      const actualizado = await courseContentService.guardarPonderacion(
+        id,
+        aPonderacionPayload(editor),
+      );
+      setContenido(actualizado);
+      setPonderacionError('');
+      setPonderacionSuccess('Ponderación guardada correctamente.');
+      return true;
+    } catch (saveError) {
+      setPonderacionError(
+        saveError instanceof Error
+          ? saveError.message
+          : 'No se pudo guardar la ponderación.',
+      );
+      setPonderacionSuccess('');
+      return false;
+    } finally {
+      setGuardandoPonderacion(false);
+    }
+  };
+
+  const handleGuardarPonderacion = () => persistirPonderacion(ponderacion);
+
+  /**
+   * Al agregar o quitar lecciones, intenta mantener la ponderación válida
+   * repartiendo solo la sección afectada. Si el curso aún no tiene una
+   * ponderación válida, no se fuerza nada y se avisa en la pestaña.
+   */
+  const ajustarPonderacionEstructural = async (
+    contenidoActualizado: CursoContenido,
+    seccionId: string,
+  ): Promise<void> => {
+    const editor = crearPonderacionEditor(contenidoActualizado);
+    const seccion = editor.find((item) => item.id === seccionId);
+
+    let ajustado = editor;
+    if (seccion && seccion.lecciones.length > 0) {
+      ajustado = distribuirLeccionesEditor(editor, seccionId);
+    } else {
+      ajustado = distribuirSeccionesEditor(editor);
+    }
+
+    if (!validarPonderacion(ajustado)) {
+      await persistirPonderacion(ajustado);
+    }
+  };
+
   const handleAddLesson = async () => {
     if (!newLesson.title.trim() || !lessonDialog.sectionId) return;
 
-    const seccion = secciones.find((item) => item.id === lessonDialog.sectionId);
+    const sectionId = lessonDialog.sectionId;
+    const seccion = secciones.find((item) => item.id === sectionId);
 
     try {
-      await courseContentService.crearLeccion(lessonDialog.sectionId, {
+      await courseContentService.crearLeccion(sectionId, {
         titulo: newLesson.title.trim(),
         orden: seccion ? seccion.lecciones.length : 0,
       });
-      await cargarContenido();
+      const actualizado = await cargarContenido();
+      if (actualizado) {
+        await ajustarPonderacionEstructural(actualizado, sectionId);
+      }
       setNewLesson({ title: '', sectionId: '' });
       setLessonDialog({ open: false, sectionId: '', lessonId: '' });
     } catch (saveError) {
@@ -235,9 +486,16 @@ const CourseContentManager: React.FC = () => {
   };
 
   const handleDeleteLesson = async (lessonId: string) => {
+    const seccion = contenido?.secciones.find((item) =>
+      item.lecciones.some((leccion) => leccion.id === lessonId),
+    );
+
     try {
       await courseContentService.eliminarLeccion(lessonId);
-      await cargarContenido();
+      const actualizado = await cargarContenido();
+      if (actualizado && seccion) {
+        await ajustarPonderacionEstructural(actualizado, seccion.id);
+      }
     } catch (deleteError) {
       setError(
         deleteError instanceof Error
@@ -309,6 +567,7 @@ const CourseContentManager: React.FC = () => {
       <Paper elevation={2} sx={{ mb: 4 }}>
         <Tabs value={tabValue} onChange={(_, newValue) => setTabValue(newValue)}>
           <Tab label="Lecciones" />
+          <Tab label="Ponderación" />
           <Tab label="Recursos" />
           <Tab label="Vista Previa" />
         </Tabs>
@@ -318,6 +577,17 @@ const CourseContentManager: React.FC = () => {
             <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 2 }}>
               Secciones del Curso
             </Typography>
+
+            {!loading && contenido && !ponderacionGuardadaValida && (
+              <Alert severity="warning" sx={{ mb: 3 }}>
+                La ponderación de este curso aún no es válida. Los alumnos
+                necesitan que las secciones sumen 100% y que cada sección con
+                lecciones reparta 100% entre sus lecciones.{' '}
+                <Button size="small" onClick={() => setTabValue(1)}>
+                  Configurar ponderación
+                </Button>
+              </Alert>
+            )}
 
             {error && (
               <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>
@@ -445,6 +715,253 @@ const CourseContentManager: React.FC = () => {
 
         <TabPanel value={tabValue} index={1}>
           <Alert severity="info" sx={{ mb: 3 }}>
+            Define cuánto aporta cada sección al curso (debe sumar 100%) y
+            cuánto aporta cada lección dentro de su sección (también 100%). El
+            progreso del alumno se calcula con estos porcentajes.
+          </Alert>
+
+          {ponderacionError && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              onClose={() => setPonderacionError('')}
+            >
+              {ponderacionError}
+            </Alert>
+          )}
+          {ponderacionSuccess && (
+            <Alert
+              severity="success"
+              sx={{ mb: 2 }}
+              onClose={() => setPonderacionSuccess('')}
+            >
+              {ponderacionSuccess}
+            </Alert>
+          )}
+
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 3 }}>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setPonderacion((actual) => distribuirTodoEditor(actual));
+                setPonderacionError('');
+                setPonderacionSuccess('');
+              }}
+            >
+              Distribuir todo automáticamente
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={guardandoPonderacion}
+              onClick={() => {
+                setPonderacion(crearPonderacionEditor(contenido));
+                setPonderacionError('');
+                setPonderacionSuccess('');
+              }}
+            >
+              Descartar cambios
+            </Button>
+            <Button
+              variant="contained"
+              onClick={handleGuardarPonderacion}
+              disabled={guardandoPonderacion || loading}
+            >
+              {guardandoPonderacion ? 'Guardando…' : 'Guardar ponderación'}
+            </Button>
+          </Box>
+
+          <Alert
+            severity={
+              sumaCercaDeCien(
+                ponderacion.map((seccion) => seccion.porcentaje),
+              )
+                ? 'success'
+                : 'warning'
+            }
+            sx={{ mb: 3 }}
+          >
+            Secciones:{' '}
+            <strong>
+              {sumaPorcentajes(
+                ponderacion.map((seccion) => seccion.porcentaje),
+              )}
+              %
+            </strong>{' '}
+            de 100%.
+          </Alert>
+
+          {loading ? (
+            <Alert severity="info">Cargando contenido del curso…</Alert>
+          ) : ponderacion.length === 0 ? (
+            <Alert severity="info">
+              Este curso todavía no tiene secciones. Crea el curso con al menos
+              una sección.
+            </Alert>
+          ) : (
+            ponderacion.map((section, index) => {
+              const totalLecciones = sumaPorcentajes(
+                section.lecciones.map((leccion) => leccion.porcentaje),
+              );
+              const leccionesValidas =
+                section.lecciones.length > 0 &&
+                sumaCercaDeCien(
+                  section.lecciones.map((leccion) => leccion.porcentaje),
+                );
+
+              return (
+                <Card key={section.id} sx={{ mb: 2 }}>
+                  <CardContent>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        gap: 2,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        mb: 2,
+                      }}
+                    >
+                      <Typography
+                        variant="h6"
+                        sx={{ flex: 1, minWidth: 200 }}
+                      >
+                        {index + 1}. {section.titulo}
+                      </Typography>
+                      <Chip
+                        label={`${section.lecciones.length} lecciones`}
+                        size="small"
+                      />
+                      <TextField
+                        label="% del curso"
+                        type="number"
+                        size="small"
+                        value={section.porcentaje}
+                        onChange={(e) => {
+                          const porcentaje = parseFloat(e.target.value) || 0;
+                          setPonderacion((actual) =>
+                            actual.map((item) =>
+                              item.id === section.id
+                                ? { ...item, porcentaje }
+                                : item,
+                            ),
+                          );
+                          setPonderacionSuccess('');
+                        }}
+                        slotProps={{
+                          htmlInput: { min: '0', max: '100', step: '0.01' },
+                        }}
+                        sx={{ width: 150 }}
+                      />
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={section.lecciones.length === 0}
+                        onClick={() =>
+                          setPonderacion((actual) =>
+                            distribuirLeccionesEditor(actual, section.id),
+                          )
+                        }
+                      >
+                        Distribuir lecciones
+                      </Button>
+                    </Box>
+
+                    {section.lecciones.length === 0 ? (
+                      <Alert
+                        severity={section.porcentaje > 0 ? 'warning' : 'info'}
+                      >
+                        {section.porcentaje > 0
+                          ? 'Esta sección tiene porcentaje pero no lecciones. Asígnale 0% o agrega lecciones.'
+                          : 'Esta sección no tiene lecciones y no aporta progreso.'}
+                      </Alert>
+                    ) : (
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 1.5,
+                        }}
+                      >
+                        {section.lecciones.map((leccion) => (
+                          <Box
+                            key={leccion.id}
+                            sx={{
+                              display: 'flex',
+                              gap: 2,
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              p: 1.5,
+                              backgroundColor: '#f8fafc',
+                              borderRadius: 1,
+                            }}
+                          >
+                            <Typography
+                              variant="body1"
+                              sx={{ flex: 1, minWidth: 180 }}
+                            >
+                              {leccion.titulo}
+                            </Typography>
+                            <TextField
+                              label="% de la sección"
+                              type="number"
+                              size="small"
+                              value={leccion.porcentaje}
+                              onChange={(e) => {
+                                const porcentaje =
+                                  parseFloat(e.target.value) || 0;
+                                setPonderacion((actual) =>
+                                  actual.map((item) =>
+                                    item.id === section.id
+                                      ? {
+                                          ...item,
+                                          lecciones: item.lecciones.map(
+                                            (lesson) =>
+                                              lesson.id === leccion.id
+                                                ? { ...lesson, porcentaje }
+                                                : lesson,
+                                          ),
+                                        }
+                                      : item,
+                                  ),
+                                );
+                                setPonderacionSuccess('');
+                              }}
+                              slotProps={{
+                                htmlInput: {
+                                  min: '0',
+                                  max: '100',
+                                  step: '0.01',
+                                },
+                              }}
+                              sx={{ width: 160 }}
+                            />
+                            <Chip
+                              size="small"
+                              label={`${redondearPorcentaje(
+                                (section.porcentaje *
+                                  leccion.porcentaje) /
+                                  100,
+                              )}% del curso`}
+                            />
+                          </Box>
+                        ))}
+
+                        <Alert
+                          severity={leccionesValidas ? 'success' : 'warning'}
+                        >
+                          Subtotal de lecciones:{' '}
+                          <strong>{totalLecciones}%</strong> de 100%.
+                        </Alert>
+                      </Box>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })
+          )}
+        </TabPanel>
+
+        <TabPanel value={tabValue} index={2}>
+          <Alert severity="info" sx={{ mb: 3 }}>
             Aquí podrás subir y gestionar los recursos del curso como videos, PDFs, imágenes y otros archivos.
           </Alert>
           <Box sx={{ textAlign: 'center', py: 8 }}>
@@ -465,19 +982,67 @@ const CourseContentManager: React.FC = () => {
           </Box>
         </TabPanel>
 
-        <TabPanel value={tabValue} index={2}>
+        <TabPanel value={tabValue} index={3}>
           <Alert severity="info" sx={{ mb: 3 }}>
             Vista previa de cómo verán los estudiantes el contenido del curso
           </Alert>
-          <Box sx={{ textAlign: 'center', py: 8 }}>
-            <VideoLibrary sx={{ fontSize: 80, color: '#cbd5e1', mb: 3 }} />
-            <Typography variant="h6" sx={{ mb: 2 }}>
-              Vista Previa del Curso
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-              Próximamente: Vista previa del contenido para estudiantes
-            </Typography>
-          </Box>
+          {loading ? (
+            <Alert severity="info">Cargando contenido del curso…</Alert>
+          ) : secciones.length === 0 ? (
+            <Alert severity="info">
+              Este curso todavía no tiene secciones ni contenido para previsualizar.
+            </Alert>
+          ) : (
+            secciones.map((section, sectionIndex) => (
+              <Card key={section.id} sx={{ mb: 3 }}>
+                <CardContent>
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 1,
+                      flexWrap: 'wrap',
+                      mb: 2,
+                    }}
+                  >
+                    <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
+                      Sección {sectionIndex + 1}: {section.titulo}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={`${section.lecciones.length} lecciones`}
+                    />
+                  </Box>
+                  {section.lecciones.length === 0 ? (
+                    <Alert severity="info">
+                      Esta sección todavía no tiene lecciones.
+                    </Alert>
+                  ) : (
+                    section.lecciones.map((leccion, lessonIndex) => (
+                      <Box
+                        key={leccion.id}
+                        sx={{
+                          mb: 2,
+                          p: 2,
+                          borderRadius: 2,
+                          border: '1px solid rgba(255,255,255,0.12)',
+                        }}
+                      >
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                          Lección {lessonIndex + 1}: {leccion.titulo}
+                        </Typography>
+                        <LessonContent
+                          contenido={leccion.contenido}
+                          emptyMessage="Esta lección todavía no tiene recursos."
+                        />
+                      </Box>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+            ))
+          )}
         </TabPanel>
       </Paper>
 

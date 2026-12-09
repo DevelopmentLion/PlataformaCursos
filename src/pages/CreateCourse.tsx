@@ -27,6 +27,42 @@ import { Course, CourseSection } from '../types/course';
 import { Resource } from '../types/resource';
 import { useAuth } from '../context/AuthContext';
 
+const PERCENTAGE_TOLERANCE = 0.01;
+
+const redondearPorcentaje = (value: number): number =>
+  Math.round(value * 100) / 100;
+
+const sumaPorcentajes = (sections: CourseSection[]): number =>
+  redondearPorcentaje(
+    sections.reduce(
+      (total, section) => total + Number(section.porcentaje ?? 0),
+      0,
+    ),
+  );
+
+const porcentajesCompletos = (sections: CourseSection[]): boolean =>
+  Math.abs(sumaPorcentajes(sections) - 100) <= PERCENTAGE_TOLERANCE;
+
+/** Reparte 100% en partes iguales entre las secciones indicadas. */
+const distribuirSecciones = (sections: CourseSection[]): CourseSection[] => {
+  if (sections.length === 0) return sections;
+
+  const base = redondearPorcentaje(100 / sections.length);
+  return sections.map((section, index) => ({
+    ...section,
+    porcentaje:
+      index === sections.length - 1
+        ? redondearPorcentaje(100 - base * (sections.length - 1))
+        : base,
+  }));
+};
+
+/** Si el curso aún no tiene ponderación, sugiere una distribución inicial. */
+const conPorcentajesSugeridos = (
+  sections: CourseSection[],
+): CourseSection[] =>
+  sumaPorcentajes(sections) <= 0 ? distribuirSecciones(sections) : sections;
+
 const CreateCourse: React.FC = () => {
   const navigate = useNavigate();
   const { id: courseId } = useParams<{ id: string }>();
@@ -62,7 +98,7 @@ const CreateCourse: React.FC = () => {
 
   const [learningObjectives, setLearningObjectives] = useState<string[]>(['']);
   const [sections, setSections] = useState<CourseSection[]>([
-    { id: '1', title: '', lessonsCount: 0, duration: '' },
+    { id: '1', title: '', lessonsCount: 0, duration: '', porcentaje: 100 },
   ]);
 
   const [useExistingThumbnail, setUseExistingThumbnail] = useState(false);
@@ -138,11 +174,22 @@ const CreateCourse: React.FC = () => {
         );
         setSections(
           course.sections.length > 0
-            ? course.sections.map((section) => ({
-                ...section,
-                lessonsCount: Number(section.lessonsCount) || 0,
-              }))
-            : [{ id: '1', title: '', lessonsCount: 0, duration: '' }],
+            ? conPorcentajesSugeridos(
+                course.sections.map((section) => ({
+                  ...section,
+                  lessonsCount: Number(section.lessonsCount) || 0,
+                  porcentaje: Number(section.porcentaje ?? 0),
+                })),
+              )
+            : [
+                {
+                  id: '1',
+                  title: '',
+                  lessonsCount: 0,
+                  duration: '',
+                  porcentaje: 100,
+                },
+              ],
         );
 
         // El contenido normalizado incluye los ids reales de las secciones,
@@ -158,12 +205,15 @@ const CreateCourse: React.FC = () => {
 
           if (content.secciones.length > 0) {
             setSections(
-              content.secciones.map((section) => ({
-                id: section.id,
-                title: section.titulo,
-                lessonsCount: section.lecciones.length,
-                duration: section.duracion || '',
-              })),
+              conPorcentajesSugeridos(
+                content.secciones.map((section) => ({
+                  id: section.id,
+                  title: section.titulo,
+                  lessonsCount: section.lecciones.length,
+                  duration: section.duracion || '',
+                  porcentaje: Number(section.porcentaje ?? 0),
+                })),
+              ),
             );
           }
         } catch {
@@ -238,15 +288,25 @@ const CreateCourse: React.FC = () => {
   };
 
   const addSection = () => {
-    setSections([
-      ...sections,
-      { id: Date.now().toString(), title: '', lessonsCount: 0, duration: '' },
-    ]);
+    setSections(
+      distribuirSecciones([
+        ...sections,
+        {
+          id: Date.now().toString(),
+          title: '',
+          lessonsCount: 0,
+          duration: '',
+          porcentaje: 0,
+        },
+      ]),
+    );
   };
 
   const removeSection = (index: number) => {
     if (sections.length > 1) {
-      setSections(sections.filter((_, i) => i !== index));
+      setSections(
+        distribuirSecciones(sections.filter((_, i) => i !== index)),
+      );
     }
   };
 
@@ -282,6 +342,24 @@ const CreateCourse: React.FC = () => {
       return;
     }
 
+    const porcentajesValidos = validSections.every((section) => {
+      const porcentaje = Number(section.porcentaje ?? 0);
+      return (
+        Number.isFinite(porcentaje) && porcentaje >= 0 && porcentaje <= 100
+      );
+    });
+    if (!porcentajesValidos) {
+      setError('Cada sección debe tener un porcentaje entre 0 y 100.');
+      return;
+    }
+
+    if (!porcentajesCompletos(validSections)) {
+      setError(
+        `Los porcentajes de las secciones deben sumar 100%. Actualmente suman ${sumaPorcentajes(validSections)}%.`,
+      );
+      return;
+    }
+
     if (isEditing && courseId) {
       try {
         const updated = await courseService.updateCourse(courseId, {
@@ -314,6 +392,7 @@ const CreateCourse: React.FC = () => {
             titulo: section.title,
             duracion: section.duration,
             orden: index,
+            porcentaje: Number(section.porcentaje ?? 0),
           })),
         );
 
@@ -369,6 +448,7 @@ const CreateCourse: React.FC = () => {
           titulo: section.title,
           duracion: section.duration,
           orden: index,
+          porcentaje: Number(section.porcentaje ?? 0),
         })),
       );
       navigate(getBackPath());
@@ -747,6 +827,37 @@ const CreateCourse: React.FC = () => {
           <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 3 }}>
             Contenido del Curso
           </Typography>
+          <Alert
+            severity={porcentajesCompletos(sections) ? 'success' : 'warning'}
+            sx={{ mb: 2 }}
+          >
+            Ponderación del curso: <strong>{sumaPorcentajes(sections)}%</strong>{' '}
+            de 100%.
+            {!porcentajesCompletos(sections) &&
+              ' Ajusta los porcentajes de las secciones para que sumen 100%.'}
+          </Alert>
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 2,
+              flexWrap: 'wrap',
+              mb: 2,
+            }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              El porcentaje de cada sección define cuánto aporta al progreso del
+              curso. Las lecciones se ponderan dentro de cada sección.
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setSections(distribuirSecciones(sections))}
+            >
+              Distribuir equitativamente
+            </Button>
+          </Box>
           {sections.map((section, index) => (
             <Card key={section.id} sx={{ mb: 2 }}>
               <CardContent>
@@ -765,6 +876,23 @@ const CreateCourse: React.FC = () => {
                     value={section.lessonsCount}
                     onChange={(e) => handleSectionChange(index, 'lessonsCount', parseInt(e.target.value) || 0)}
                     slotProps={{ htmlInput: { min: '0' } }}
+                  />
+                  <TextField
+                    fullWidth
+                    label="% del curso"
+                    type="number"
+                    value={section.porcentaje ?? 0}
+                    onChange={(e) =>
+                      handleSectionChange(
+                        index,
+                        'porcentaje',
+                        parseFloat(e.target.value) || 0,
+                      )
+                    }
+                    slotProps={{
+                      htmlInput: { min: '0', max: '100', step: '0.01' },
+                    }}
+                    sx={{ maxWidth: { xs: '100%', md: 160 } }}
                   />
                   <TextField
                     fullWidth

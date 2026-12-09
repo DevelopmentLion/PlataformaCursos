@@ -21,16 +21,22 @@ import {
   DialogContent,
   DialogActions,
   CircularProgress,
+  Checkbox,
 } from '@mui/material';
-import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle } from '@mui/icons-material';
+import { Star, PlayCircle, AccessTime, School, Update, StarBorder, CheckCircle, KeyboardArrowDown, KeyboardArrowUp } from '@mui/icons-material';
 import { Course } from '../types/course';
 import { courseService } from '../services/courseService';
+import LessonContent from '../components/LessonContent';
 import { courseContentService } from '../services/courseContentService';
 import { CursoContenido } from '../types/cursoContenido';
 import { inscripcionService } from '../services/inscripcionService';
+import { InscripcionProgreso } from '../types/inscripcion';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { getDashboardPath } from '../utils/authRoutes';
+
+const redondearPorcentaje = (value: number): number =>
+  Math.round(value * 100) / 100;
 
 const CourseDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -51,6 +57,10 @@ const CourseDetail: React.FC = () => {
   const [enrolling, setEnrolling] = useState(false);
   // Fuerza recalcular la inscripción después de salir del curso.
   const [, setEnrollmentRevision] = useState(0);
+  const [progresoDetalle, setProgresoDetalle] = useState<InscripcionProgreso | null>(null);
+  const [lessonSaving, setLessonSaving] = useState<string | null>(null);
+  const [progressError, setProgressError] = useState('');
+  const [expandedLessons, setExpandedLessons] = useState<Record<string, boolean>>({});
 
   // Si el curso no está en la caché (enlace directo o bootstrap lento), se
   // consulta al backend antes de mostrar "Curso no encontrado".
@@ -110,6 +120,34 @@ const CourseDetail: React.FC = () => {
   const inscripcion =
     user && course ? inscripcionService.getByUsuarioYCurso(user.id, course.id) : undefined;
   const estaInscrito = !!inscripcion && inscripcion.estado !== 'cancelada';
+
+  useEffect(() => {
+    const inscripcionId = inscripcion?.id;
+    if (!inscripcionId) {
+      setProgresoDetalle(null);
+      return;
+    }
+
+    let cancelled = false;
+    inscripcionService
+      .getProgresoDetalle(inscripcionId)
+      .then((detail) => {
+        if (!cancelled) setProgresoDetalle(detail);
+      })
+      .catch(() => {
+        if (!cancelled) setProgresoDetalle(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inscripcion?.id]);
+
+  const progresoActual =
+    progresoDetalle?.inscripcion.progreso ?? inscripcion?.progreso ?? 0;
+  const estadoActual =
+    progresoDetalle?.inscripcion.estado ?? inscripcion?.estado;
+  const cursoCompletado = estadoActual === 'completada' && progresoActual === 100;
 
   const handleAddToCart = () => {
     if (course) {
@@ -180,6 +218,35 @@ const CourseDetail: React.FC = () => {
     }
   };
 
+  const handleToggleLeccion = async (
+    leccionId: string,
+    completado: boolean,
+  ) => {
+    if (!inscripcion) return;
+
+    setLessonSaving(leccionId);
+    setProgressError('');
+    try {
+      const detail = await inscripcionService.marcarLeccion(
+        inscripcion.id,
+        leccionId,
+        completado,
+      );
+      if (detail) {
+        setProgresoDetalle(detail);
+        setEnrollmentRevision((revision) => revision + 1);
+      }
+    } catch (error) {
+      setProgressError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo actualizar el progreso de la lección.',
+      );
+    } finally {
+      setLessonSaving(null);
+    }
+  };
+
   if (courseLoading && !course) {
     return (
       <Container maxWidth="lg" sx={{ py: 8, textAlign: 'center' }}>
@@ -217,12 +284,30 @@ const CourseDetail: React.FC = () => {
         titulo: seccion.titulo,
         leccionesCount: seccion.lecciones.length,
         duracion: seccion.duracion,
+        porcentaje: Number(seccion.porcentaje ?? 0),
+        lecciones: seccion.lecciones.map((leccion) => ({
+          id: leccion.id,
+          titulo: leccion.titulo,
+          duracion: leccion.contenido[0]?.duracion,
+          porcentaje: Number(leccion.porcentaje ?? 0),
+          esPreview: leccion.esPreview,
+          contenido: leccion.contenido,
+        })),
       }))
     : (course.sections || []).map((seccion) => ({
         id: seccion.id,
         titulo: seccion.title,
         leccionesCount: seccion.lessonsCount,
         duracion: seccion.duration,
+        porcentaje: Number(seccion.porcentaje ?? 0),
+        lecciones: Array.from({ length: seccion.lessonsCount }).map((_, index) => ({
+          id: `${seccion.id}-${index}`,
+          titulo: `${seccion.title} - Tema ${index + 1}`,
+          duracion: seccion.duration,
+          porcentaje: 0,
+          esPreview: false,
+          contenido: [],
+        })),
       }));
 
   return (
@@ -288,15 +373,21 @@ const CourseDetail: React.FC = () => {
                       <Alert severity="success" icon={<CheckCircle />} sx={{ mb: 2 }}>
                         Ya estás inscrito en este curso
                       </Alert>
+                      {cursoCompletado && (
+                        <Alert severity="info" sx={{ mb: 2 }}>
+                          Completaste el 100% del curso. Descarga tu constancia
+                          desde “Mis cursos”.
+                        </Alert>
+                      )}
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                         <Typography variant="body2">Tu progreso</Typography>
                         <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                          {inscripcion.progreso}%
+                          {progresoActual}%
                         </Typography>
                       </Box>
                       <LinearProgress
                         variant="determinate"
-                        value={inscripcion.progreso}
+                        value={progresoActual}
                         sx={{ height: 8, borderRadius: 4, mb: 2 }}
                       />
                       <Button
@@ -408,6 +499,21 @@ const CourseDetail: React.FC = () => {
                   </Typography>
                 </Box>
                 <Divider />
+                {progressError && (
+                  <Alert
+                    severity="error"
+                    sx={{ mt: 2 }}
+                    onClose={() => setProgressError('')}
+                  >
+                    {progressError}
+                  </Alert>
+                )}
+                {estaInscrito && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+                    Marca cada lección al completarla. Tu progreso se calcula con
+                    los porcentajes de cada sección y lección.
+                  </Typography>
+                )}
                 {seccionesCurso.map((section) => (
                   <Box key={section.id}>
                     <Box
@@ -415,8 +521,9 @@ const CourseDetail: React.FC = () => {
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
+                        gap: 2,
+                        flexWrap: 'wrap',
                         py: 2,
-                        cursor: 'pointer',
                         '&:hover': { backgroundColor: '#f5f5f5' },
                       }}
                     >
@@ -425,11 +532,120 @@ const CourseDetail: React.FC = () => {
                         <Typography variant="body1">
                           {section.titulo}
                         </Typography>
+                        <Chip
+                          size="small"
+                          label={`${section.porcentaje}% del curso`}
+                        />
                       </Box>
                       <Typography variant="body2" color="text.secondary">
-                        {section.leccionesCount} lecciones • {section.duracion}
+                        {section.leccionesCount} lecciones
+                        {section.duracion ? ` • ${section.duracion}` : ''}
                       </Typography>
                     </Box>
+                    {section.lecciones.length > 0 && (
+                      <Box sx={{ pl: { xs: 2, md: 6 }, pb: 1 }}>
+                        {section.lecciones.map((lesson) => {
+                          const detalle = progresoDetalle?.lecciones.find(
+                            (item) => item.leccionId === lesson.id,
+                          );
+                          const completado = detalle?.completado ?? false;
+                          const pesoCurso =
+                            detalle?.porcentajeCurso ??
+                            redondearPorcentaje(
+                              (section.porcentaje * lesson.porcentaje) / 100,
+                            );
+                          const puedeVerContenido = estaInscrito || lesson.esPreview;
+
+                          return (
+                            <Box key={lesson.id}>
+                              <Box
+                                sx={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 1,
+                                  flexWrap: 'wrap',
+                                  py: 0.5,
+                                }}
+                              >
+                                {estaInscrito ? (
+                                  <Checkbox
+                                    size="small"
+                                    checked={completado}
+                                    disabled={
+                                      !detalle || lessonSaving === lesson.id
+                                    }
+                                    onChange={(event) =>
+                                      handleToggleLeccion(
+                                        lesson.id,
+                                        event.target.checked,
+                                      )
+                                    }
+                                  />
+                                ) : (
+                                  <PlayCircle
+                                    sx={{ fontSize: 16, color: 'text.secondary' }}
+                                  />
+                                )}
+                                <Typography
+                                  variant="body2"
+                                  sx={{
+                                    flex: 1,
+                                    minWidth: 160,
+                                    textDecoration: completado
+                                      ? 'line-through'
+                                      : 'none',
+                                  }}
+                                >
+                                  {lesson.titulo}
+                                </Typography>
+                                {lesson.esPreview && !estaInscrito && (
+                                  <Chip
+                                    size="small"
+                                    color="info"
+                                    label="Vista previa"
+                                  />
+                                )}
+                                <Chip
+                                  size="small"
+                                  variant="outlined"
+                                  label={`${lesson.porcentaje}% de la sección`}
+                                />
+                                <Typography variant="caption" color="text.secondary">
+                                  {pesoCurso}% del curso
+                                </Typography>
+                                {puedeVerContenido && lesson.contenido.length > 0 && (
+                                  <IconButton
+                                    size="small"
+                                    onClick={() =>
+                                      setExpandedLessons((prev) => ({
+                                        ...prev,
+                                        [lesson.id]: !prev[lesson.id],
+                                      }))
+                                    }
+                                    title={
+                                      expandedLessons[lesson.id]
+                                        ? 'Ocultar recursos'
+                                        : 'Ver recursos'
+                                    }
+                                  >
+                                    {expandedLessons[lesson.id] ? (
+                                      <KeyboardArrowUp fontSize="small" />
+                                    ) : (
+                                      <KeyboardArrowDown fontSize="small" />
+                                    )}
+                                  </IconButton>
+                                )}
+                              </Box>
+                              {puedeVerContenido && expandedLessons[lesson.id] && (
+                                <Box sx={{ pl: { xs: 2, md: 6 }, pr: 1, pb: 2 }}>
+                                  <LessonContent contenido={lesson.contenido} />
+                                </Box>
+                              )}
+                            </Box>
+                          );
+                        })}
+                      </Box>
+                    )}
                     <Divider />
                   </Box>
                 ))}

@@ -44,6 +44,8 @@ export interface CourseSection {
   title: string;
   lessonsCount: number;
   duration: string;
+  /** Peso de la sección sobre el total del curso (0–100). */
+  porcentaje?: number;
 }
 
 export interface Instructor {

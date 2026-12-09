@@ -18,6 +18,9 @@ const normalizeSection = (raw: unknown): CourseSection => {
       readField(item, 'lessonsCount') ?? readField(item, 'lecciones_count'),
     ),
     duration: String(readField(item, 'duration') ?? readField(item, 'duracion') ?? ''),
+    porcentaje: toNumber(
+      readField(item, 'porcentaje') ?? readField(item, 'percentage'),
+    ),
   };
 };
 

@@ -19,6 +19,8 @@ export interface CursoSeccion {
   descripcion?: string;
   duracion?: string;
   orden: number;
+  /** Peso de la sección sobre el total del curso (0–100). */
+  porcentaje?: number;
 }
 
 export interface CursoLeccion {
@@ -28,6 +30,8 @@ export interface CursoLeccion {
   descripcion?: string;
   orden: number;
   esPreview: boolean;
+  /** Peso de la lección dentro de su sección (0–100). */
+  porcentaje?: number;
   contenido: ContenidoLeccion[];
 }
 
@@ -60,6 +64,8 @@ export interface SeccionInicialInput {
   descripcion?: string;
   duracion?: string;
   orden?: number;
+  /** Peso de la sección sobre el total del curso (0–100). */
+  porcentaje?: number;
 }
 
 export interface NuevaSeccionInput {
@@ -67,6 +73,8 @@ export interface NuevaSeccionInput {
   descripcion?: string;
   duracion?: string;
   orden?: number;
+  /** Peso de la sección sobre el total del curso (0–100). */
+  porcentaje?: number;
 }
 
 export interface NuevaLeccionInput {
@@ -74,6 +82,19 @@ export interface NuevaLeccionInput {
   descripcion?: string;
   orden?: number;
   esPreview?: boolean;
+  /** Peso de la lección dentro de su sección (0–100). */
+  porcentaje?: number;
+}
+
+export interface PonderacionLeccionInput {
+  id: string;
+  porcentaje: number;
+}
+
+export interface PonderacionSeccionInput {
+  id: string;
+  porcentaje: number;
+  lecciones: PonderacionLeccionInput[];
 }
 
 export interface NuevoContenidoInput {

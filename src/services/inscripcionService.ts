@@ -1,7 +1,14 @@
-import { Inscripcion, EstadoInscripcion } from '../types/inscripcion';
+import {
+  EstadoInscripcion,
+  Inscripcion,
+  InscripcionProgreso,
+  LeccionProgreso,
+} from '../types/inscripcion';
 import { apiRequest, buildQuery, isApiEnabled, readField, toId } from './apiClient';
+import { courseContentService } from './courseContentService';
 
 const INSCRIPCIONES_STORAGE_KEY = 'inscripciones';
+const PROGRESO_STORAGE_KEY = 'progreso_lecciones';
 
 const SEED_DATE = '2026-01-15T10:00:00.000Z';
 const COMPLETED_DATE = '2026-02-20T18:30:00.000Z';
@@ -112,6 +119,78 @@ const normalizarEstado = (value: unknown): EstadoInscripcion => {
     : 'activa';
 };
 
+const rawRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+
+const rawArray = (...values: unknown[]): unknown[] => {
+  for (const value of values) {
+    if (Array.isArray(value)) return value;
+  }
+  return [];
+};
+
+const redondearPorcentaje = (value: number): number =>
+  Math.round(value * 100) / 100;
+
+const esVerdadero = (value: unknown): boolean =>
+  value === true || value === 1 || value === '1' || value === 'true';
+
+const normalizarLeccionProgreso = (
+  raw: unknown,
+  index: number,
+): LeccionProgreso => {
+  const item = rawRecord(raw);
+  const porcentajeSeccion = Number(
+    readField(item, 'porcentajeSeccion', 'porcentaje_seccion') ?? 0,
+  );
+  const porcentajeLeccion = Number(
+    readField(item, 'porcentajeLeccion', 'porcentaje_leccion') ?? 0,
+  );
+  const porcentajeCursoRaw = readField(
+    item,
+    'porcentajeCurso',
+    'porcentaje_curso',
+  );
+  const fechaCompletado = readField<string>(
+    item,
+    'fechaCompletado',
+    'fecha_completado',
+  );
+
+  return {
+    leccionId:
+      toId(
+        readField(item, 'leccionId', 'leccion_id') ?? readField(item, 'id'),
+      ) || `leccion-${index}`,
+    seccionId: toId(readField(item, 'seccionId', 'seccion_id')),
+    completado: esVerdadero(readField(item, 'completado', 'completed')),
+    fechaCompletado: fechaCompletado ?? null,
+    porcentajeSeccion,
+    porcentajeLeccion,
+    porcentajeCurso:
+      porcentajeCursoRaw === undefined || porcentajeCursoRaw === null
+        ? redondearPorcentaje((porcentajeSeccion * porcentajeLeccion) / 100)
+        : Number(porcentajeCursoRaw),
+  };
+};
+
+const normalizarProgresoDetalle = (raw: unknown): InscripcionProgreso => {
+  const item = rawRecord(raw);
+  const inscripcionRaw =
+    readField(item, 'inscripcion', 'enrollment') ?? item;
+  const leccionesRaw = rawArray(
+    readField(item, 'lecciones'),
+    readField(item, 'lessons'),
+  );
+
+  return {
+    inscripcion: normalizeInscripcion(inscripcionRaw),
+    lecciones: leccionesRaw.map((leccion, index) =>
+      normalizarLeccionProgreso(leccion, index),
+    ),
+  };
+};
+
 /** Normaliza una respuesta del backend o un registro local al tipo Inscripcion. */
 export const normalizeInscripcion = (raw: unknown): Inscripcion => {
   const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -184,6 +263,81 @@ const aplicarProgreso = (inscripcion: Inscripcion, progreso: number): Inscripcio
     fechaCompletado: completada ? inscripcion.fechaCompletado || now() : undefined,
     fechaActualizacion: now(),
   };
+};
+
+type ProgresoLocalStore = Record<string, string[]>;
+
+const leerProgresoLocal = (): ProgresoLocalStore => {
+  const stored = localStorage.getItem(PROGRESO_STORAGE_KEY);
+  if (!stored) return {};
+
+  try {
+    const parsed = JSON.parse(stored);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as ProgresoLocalStore)
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const guardarProgresoLocal = (store: ProgresoLocalStore): void => {
+  localStorage.setItem(PROGRESO_STORAGE_KEY, JSON.stringify(store));
+};
+
+/**
+ * Construye el progreso detallado en modo local a partir del contenido del
+ * curso y las lecciones marcadas. El progreso solo llega a 100 cuando todas
+ * las lecciones están completadas.
+ */
+const construirProgresoLocal = async (
+  inscripcion: Inscripcion,
+): Promise<InscripcionProgreso> => {
+  const contenido = await courseContentService.getContenidoCurso(
+    inscripcion.cursoId,
+  );
+  const completadas = new Set(leerProgresoLocal()[inscripcion.id] ?? []);
+  const lecciones: LeccionProgreso[] = [];
+  let totalLecciones = 0;
+  let leccionesCompletadas = 0;
+  let suma = 0;
+
+  contenido.secciones.forEach((seccion) => {
+    const porcentajeSeccion = Number(seccion.porcentaje ?? 0);
+
+    seccion.lecciones.forEach((leccion) => {
+      const porcentajeLeccion = Number(leccion.porcentaje ?? 0);
+      const completado = completadas.has(leccion.id);
+      const porcentajeCurso = redondearPorcentaje(
+        (porcentajeSeccion * porcentajeLeccion) / 100,
+      );
+
+      totalLecciones += 1;
+      if (completado) {
+        leccionesCompletadas += 1;
+        suma += porcentajeCurso;
+      }
+
+      lecciones.push({
+        leccionId: leccion.id,
+        seccionId: seccion.id,
+        completado,
+        fechaCompletado: null,
+        porcentajeSeccion,
+        porcentajeLeccion,
+        porcentajeCurso,
+      });
+    });
+  });
+
+  const todasCompletadas =
+    totalLecciones > 0 && leccionesCompletadas === totalLecciones;
+  // Se redondea, pero se evita mostrar 100% si falta alguna lección.
+  const progreso = todasCompletadas ? 100 : Math.min(99, Math.round(suma));
+  const actualizada = aplicarProgreso(inscripcion, progreso);
+  upsertLocal(actualizada);
+
+  return { inscripcion: actualizada, lecciones };
 };
 
 /**
@@ -331,6 +485,81 @@ export const inscripcionService = {
     if (!encontrada) return false;
     guardar(actualizadas);
     return true;
+  },
+
+  /**
+   * Devuelve el progreso ponderado de una inscripción, incluyendo el estado
+   * de cada lección y su peso dentro de la sección y del curso.
+   */
+  getProgresoDetalle: async (
+    inscripcionId: string,
+  ): Promise<InscripcionProgreso | null> => {
+    if (isApiEnabled()) {
+      const data = await apiRequest<unknown>(
+        `/inscripciones/${inscripcionId}/progreso`,
+      );
+      const detalle = normalizarProgresoDetalle(data);
+      upsertLocal(detalle.inscripcion);
+      return detalle;
+    }
+
+    const inscripcion = leer().find((item) => item.id === inscripcionId);
+    return inscripcion ? construirProgresoLocal(inscripcion) : null;
+  },
+
+  /**
+   * Marca o desmarca una lección. El backend recalcula el progreso ponderado
+   * de la inscripción y la marca como completada solo al llegar a 100%.
+   */
+  marcarLeccion: async (
+    inscripcionId: string,
+    leccionId: string,
+    completado: boolean,
+  ): Promise<InscripcionProgreso | null> => {
+    if (isApiEnabled()) {
+      const data = await apiRequest<unknown>(
+        `/inscripciones/${inscripcionId}/lecciones/${leccionId}`,
+        { method: 'PUT', body: { completado } },
+      );
+      const respuesta = normalizarProgresoDetalle(data);
+      upsertLocal(respuesta.inscripcion);
+
+      // La respuesta del PUT solo incluye la lección modificada; se consulta
+      // el detalle completo para reflejar todas las lecciones.
+      try {
+        const detalle = await inscripcionService.getProgresoDetalle(
+          inscripcionId,
+        );
+        return detalle ?? respuesta;
+      } catch {
+        return respuesta;
+      }
+    }
+
+    const inscripcion = leer().find((item) => item.id === inscripcionId);
+    if (!inscripcion) return null;
+
+    const contenido = await courseContentService.getContenidoCurso(
+      inscripcion.cursoId,
+    );
+    const existe = contenido.secciones.some((seccion) =>
+      seccion.lecciones.some((leccion) => leccion.id === leccionId),
+    );
+    if (!existe) {
+      throw new Error('La lección no pertenece a este curso.');
+    }
+
+    const store = leerProgresoLocal();
+    const completadas = new Set(store[inscripcionId] ?? []);
+    if (completado) {
+      completadas.add(leccionId);
+    } else {
+      completadas.delete(leccionId);
+    }
+    store[inscripcionId] = Array.from(completadas);
+    guardarProgresoLocal(store);
+
+    return construirProgresoLocal(inscripcion);
   },
 
   actualizarProgreso: async (id: string, progreso: number): Promise<Inscripcion | null> => {

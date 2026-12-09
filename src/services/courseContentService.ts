@@ -8,6 +8,7 @@ import {
   NuevaSeccionInput,
   NuevoContenidoInput,
   ObjetivoCurso,
+  PonderacionSeccionInput,
   SeccionInicialInput,
 } from '../types/cursoContenido';
 import { ContentType } from '../types/content';
@@ -119,6 +120,9 @@ const normalizarLeccion = (
         readField<boolean>(item, 'isPreview') ??
         false,
     ),
+    porcentaje: Number(
+      readField<number>(item, 'porcentaje', 'percentage') ?? 0,
+    ),
     contenido: contenidoRaw.map((content, contentIndex) =>
       normalizarContenidoItem(content, id, contentIndex),
     ),
@@ -151,6 +155,9 @@ const normalizarSeccion = (
       readField<string>(item, 'duracion') ||
       readField<string>(item, 'duration'),
     orden: Number(readField<number>(item, 'orden', 'order') ?? index),
+    porcentaje: Number(
+      readField<number>(item, 'porcentaje', 'percentage') ?? 0,
+    ),
     lecciones: leccionesRaw.map((leccion, lessonIndex) =>
       normalizarLeccion(leccion, id, lessonIndex),
     ),
@@ -207,6 +214,7 @@ const contenidoDesdeCurso = (cursoId: string): CursoContenido | null => {
       titulo: section.title,
       duracion: section.duration,
       orden: index,
+      porcentaje: section.porcentaje ?? 0,
       lecciones: [],
     })),
   };
@@ -294,6 +302,7 @@ export const courseContentService = {
             descripcion: seccion.descripcion,
             duracion: seccion.duracion,
             orden: seccion.orden ?? orden,
+            porcentaje: seccion.porcentaje ?? 0,
           })),
         },
       });
@@ -315,6 +324,7 @@ export const courseContentService = {
         descripcion: seccion.descripcion,
         duracion: seccion.duracion,
         orden: seccion.orden ?? orden,
+        porcentaje: seccion.porcentaje ?? 0,
         lecciones: [],
       })),
     };
@@ -346,6 +356,7 @@ export const courseContentService = {
             descripcion: seccion.descripcion,
             duracion: seccion.duracion,
             orden: seccion.orden ?? orden,
+            porcentaje: seccion.porcentaje ?? 0,
           })),
         },
       });
@@ -373,6 +384,7 @@ export const courseContentService = {
           descripcion: seccion.descripcion,
           duracion: seccion.duracion,
           orden: seccion.orden ?? orden,
+          porcentaje: seccion.porcentaje ?? previa?.porcentaje ?? 0,
           lecciones: previa?.lecciones ?? [],
         };
       }),
@@ -396,6 +408,7 @@ export const courseContentService = {
           descripcion: data.descripcion,
           duracion: data.duracion,
           orden: data.orden ?? 0,
+          porcentaje: data.porcentaje ?? 0,
         },
       });
       return normalizarSeccion(response, cursoId, data.orden ?? 0);
@@ -410,6 +423,7 @@ export const courseContentService = {
       descripcion: data.descripcion,
       duracion: data.duracion,
       orden: data.orden ?? contenido.secciones.length,
+      porcentaje: data.porcentaje ?? 0,
       lecciones: [],
     };
     contenido.secciones.push(nueva);
@@ -449,6 +463,7 @@ export const courseContentService = {
             descripcion: data.descripcion,
             orden: data.orden ?? 0,
             es_preview: data.esPreview ? 1 : 0,
+            porcentaje: data.porcentaje ?? 0,
           },
         },
       );
@@ -468,6 +483,7 @@ export const courseContentService = {
       descripcion: data.descripcion,
       orden: data.orden ?? encontrada.seccion.lecciones.length,
       esPreview: !!data.esPreview,
+      porcentaje: data.porcentaje ?? 0,
       contenido: [],
     };
 
@@ -497,6 +513,53 @@ export const courseContentService = {
       }
     }
     return false;
+  },
+
+  /**
+   * Guarda la ponderación completa del curso: porcentaje de cada sección
+   * sobre el curso y porcentaje de cada lección dentro de su sección.
+   */
+  guardarPonderacion: async (
+    cursoId: string,
+    secciones: PonderacionSeccionInput[],
+  ): Promise<CursoContenido> => {
+    if (isApiEnabled()) {
+      const data = await apiRequest<unknown>(`/cursos/${cursoId}/ponderacion`, {
+        method: 'PUT',
+        body: { secciones },
+      });
+      return normalizarContenidoCurso(data, cursoId);
+    }
+
+    const store = leerStore();
+    const contenido = store[cursoId] ?? asegurarContenidoLocal(cursoId);
+    const porcentajeSeccion = new Map(
+      secciones.map((seccion) => [seccion.id, seccion.porcentaje]),
+    );
+    const porcentajeLeccion = new Map<string, number>();
+    secciones.forEach((seccion) => {
+      seccion.lecciones.forEach((leccion) => {
+        porcentajeLeccion.set(leccion.id, leccion.porcentaje);
+      });
+    });
+
+    const actualizado: CursoContenido = {
+      ...contenido,
+      secciones: contenido.secciones.map((seccion) => ({
+        ...seccion,
+        porcentaje:
+          porcentajeSeccion.get(seccion.id) ?? seccion.porcentaje ?? 0,
+        lecciones: seccion.lecciones.map((leccion) => ({
+          ...leccion,
+          porcentaje:
+            porcentajeLeccion.get(leccion.id) ?? leccion.porcentaje ?? 0,
+        })),
+      })),
+    };
+
+    store[cursoId] = actualizado;
+    guardarStore(store);
+    return actualizado;
   },
 
   crearContenido: async (

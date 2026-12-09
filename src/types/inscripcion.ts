@@ -16,3 +16,26 @@ export interface Inscripcion {
   ultimoAcceso?: string;
   fechaActualizacion: string;
 }
+
+/**
+ * Progreso de una lección dentro de una inscripción.
+ * El peso real de la lección en el curso es
+ * `porcentajeSeccion × porcentajeLeccion / 100`.
+ */
+export interface LeccionProgreso {
+  leccionId: string;
+  seccionId: string;
+  completado: boolean;
+  fechaCompletado?: string | null;
+  /** Peso de la sección sobre el total del curso (0–100). */
+  porcentajeSeccion: number;
+  /** Peso de la lección dentro de su sección (0–100). */
+  porcentajeLeccion: number;
+  /** Peso real de la lección sobre el total del curso. */
+  porcentajeCurso: number;
+}
+
+export interface InscripcionProgreso {
+  inscripcion: Inscripcion;
+  lecciones: LeccionProgreso[];
+}
