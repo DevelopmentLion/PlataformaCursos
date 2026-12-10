@@ -23,7 +23,7 @@ const TYPE_META: Record<
 > = {
   video: { label: 'Video', color: '#f59e0b', icon: <VideoLibrary fontSize="small" /> },
   pdf: { label: 'PDF', color: '#ef4444', icon: <PictureAsPdf fontSize="small" /> },
-  text: { label: 'Texto', color: '#3b82f6', icon: <Description fontSize="small" /> },
+  text: { label: 'Texto libre', color: '#3b82f6', icon: <Description fontSize="small" /> },
   image: { label: 'Imagen', color: '#10b981', icon: <ImageIcon fontSize="small" /> },
   file: { label: 'Archivo', color: '#64748b', icon: <AttachFile fontSize="small" /> },
 };

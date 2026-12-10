@@ -425,10 +425,14 @@ const CourseContentManager: React.FC = () => {
   };
 
   const handleAddContent = async () => {
-    if (!newContent.title.trim() || !contentDialog.lessonId) return;
+    const esTextoLibre = newContent.type === 'text';
+    const titulo = newContent.title.trim() || (esTextoLibre ? 'Texto libre' : '');
+    if (!titulo || !contentDialog.lessonId) return;
 
     let contentUrl = newContent.url;
     const contentText = newContent.content;
+
+    if (esTextoLibre && !contentText.trim()) return;
 
     // Si se seleccionó un recurso existente, usar su URL.
     if (useExistingResource && newContent.resourceId) {
@@ -454,7 +458,7 @@ const CourseContentManager: React.FC = () => {
     try {
       await courseContentService.crearContenido(contentDialog.lessonId, {
         tipo: newContent.type,
-        titulo: newContent.title.trim(),
+        titulo,
         url: newContent.type === 'text' ? undefined : contentUrl,
         contenido: newContent.type === 'text' ? contentText : undefined,
         orden,
@@ -519,6 +523,23 @@ const CourseContentManager: React.FC = () => {
         return <AttachFile />;
       default:
         return <AttachFile />;
+    }
+  };
+
+  const getContentTypeLabel = (type: ContentType) => {
+    switch (type) {
+      case 'video':
+        return 'VIDEO';
+      case 'pdf':
+        return 'PDF';
+      case 'text':
+        return 'TEXTO LIBRE';
+      case 'image':
+        return 'IMAGEN';
+      case 'file':
+        return 'ARCHIVO';
+      default:
+        return 'ARCHIVO';
     }
   };
 
@@ -685,7 +706,7 @@ const CourseContentManager: React.FC = () => {
                                       {content.titulo}
                                     </Typography>
                                     <Typography variant="body2" color="text.secondary">
-                                      {content.tipo.toUpperCase()}
+                                      {getContentTypeLabel(content.tipo)}
                                     </Typography>
                                   </Box>
                                   <IconButton
@@ -1084,7 +1105,7 @@ const CourseContentManager: React.FC = () => {
               >
                 <MenuItem value="video">🎥 Video</MenuItem>
                 <MenuItem value="pdf">📄 PDF</MenuItem>
-                <MenuItem value="text">📝 Texto</MenuItem>
+                <MenuItem value="text">📝 Texto libre</MenuItem>
                 <MenuItem value="image">🖼️ Imagen</MenuItem>
                 <MenuItem value="file">📎 Archivo</MenuItem>
               </Select>
@@ -1185,13 +1206,14 @@ const CourseContentManager: React.FC = () => {
                 {newContent.type === 'text' ? (
                   <TextField
                     fullWidth
-                    label="Contenido de texto"
+                    label="Texto libre"
                     value={newContent.content}
                     onChange={(e) => setNewContent({ ...newContent, content: e.target.value })}
                     multiline
-                    rows={6}
+                    minRows={6}
                     sx={{ mb: 2 }}
-                    placeholder="Escribe el contenido de texto aquí..."
+                    placeholder="Escribe aquí el contenido que verá el alumno..."
+                    helperText="Este texto se mostrará directamente en la lección. Puedes usar saltos de línea."
                   />
                 ) : (
                   <>
