@@ -6,6 +6,7 @@ import {
 } from '../types/inscripcion';
 import { apiRequest, buildQuery, isApiEnabled, readField, toId } from './apiClient';
 import { courseContentService } from './courseContentService';
+import { resenaService } from './resenaService';
 
 const INSCRIPCIONES_STORAGE_KEY = 'inscripciones';
 const PROGRESO_STORAGE_KEY = 'progreso_lecciones';
@@ -287,13 +288,18 @@ const guardarProgresoLocal = (store: ProgresoLocalStore): void => {
 
 /**
  * Construye el progreso detallado en modo local a partir del contenido del
- * curso y las lecciones marcadas. El progreso solo llega a 100 cuando todas
- * las lecciones están completadas.
+ * curso, las lecciones marcadas y la reseña obligatoria. El progreso solo
+ * llega a 100 cuando todas las lecciones están completadas y el alumno dejó
+ * su reseña.
  */
 const construirProgresoLocal = async (
   inscripcion: Inscripcion,
 ): Promise<InscripcionProgreso> => {
   const contenido = await courseContentService.getContenidoCurso(
+    inscripcion.cursoId,
+  );
+  const resena = await resenaService.getByUsuarioYCurso(
+    inscripcion.usuarioId,
     inscripcion.cursoId,
   );
   const completadas = new Set(leerProgresoLocal()[inscripcion.id] ?? []);
@@ -332,8 +338,9 @@ const construirProgresoLocal = async (
 
   const todasCompletadas =
     totalLecciones > 0 && leccionesCompletadas === totalLecciones;
-  // Se redondea, pero se evita mostrar 100% si falta alguna lección.
-  const progreso = todasCompletadas ? 100 : Math.min(99, Math.round(suma));
+  // La reseña es requisito para finalizar: sin ella no se supera el 99%.
+  const puedeFinalizar = todasCompletadas && !!resena;
+  const progreso = puedeFinalizar ? 100 : Math.min(99, Math.round(suma));
   const actualizada = aplicarProgreso(inscripcion, progreso);
   upsertLocal(actualizada);
 

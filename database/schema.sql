@@ -579,6 +579,7 @@ END;
 -- Recalcular `inscripciones.progreso` (0-100) con la suma ponderada
 -- `seccion.porcentaje * leccion.porcentaje / 100`. El 100 solo se
 -- alcanza cuando todas las lecciones están completadas.
+-- El curso solo se completa con todas las lecciones y la reseña.
 CREATE TRIGGER IF NOT EXISTS trg_progreso_lecciones_insert
 AFTER INSERT ON progreso_lecciones
 FOR EACH ROW
@@ -588,6 +589,17 @@ BEGIN
     SELECT CASE
       WHEN COUNT(l.id) = 0 THEN 0
       WHEN SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+        AND EXISTS (
+          SELECT 1
+          FROM resenas r
+          WHERE r.curso_id = (
+              SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+            )
+            AND r.usuario_id = (
+              SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+            )
+            AND r.eliminado_en IS NULL
+        )
         THEN 100
       ELSE MIN(
         99,
@@ -626,6 +638,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END
@@ -648,6 +671,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END
@@ -677,6 +711,17 @@ BEGIN
     SELECT CASE
       WHEN COUNT(l.id) = 0 THEN 0
       WHEN SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+        AND EXISTS (
+          SELECT 1
+          FROM resenas r
+          WHERE r.curso_id = (
+              SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+            )
+            AND r.usuario_id = (
+              SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+            )
+            AND r.eliminado_en IS NULL
+        )
         THEN 100
       ELSE MIN(
         99,
@@ -715,6 +760,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END
@@ -737,6 +793,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = NEW.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END
@@ -766,6 +833,17 @@ BEGIN
     SELECT CASE
       WHEN COUNT(l.id) = 0 THEN 0
       WHEN SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+        AND EXISTS (
+          SELECT 1
+          FROM resenas r
+          WHERE r.curso_id = (
+              SELECT curso_id FROM inscripciones WHERE id = OLD.inscripcion_id
+            )
+            AND r.usuario_id = (
+              SELECT usuario_id FROM inscripciones WHERE id = OLD.inscripcion_id
+            )
+            AND r.eliminado_en IS NULL
+        )
         THEN 100
       ELSE MIN(
         99,
@@ -804,6 +882,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = OLD.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = OLD.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END
@@ -826,6 +915,17 @@ BEGIN
           SELECT CASE
             WHEN COUNT(l.id) > 0
               AND SUM(CASE WHEN pl.completado = 1 THEN 1 ELSE 0 END) = COUNT(l.id)
+              AND EXISTS (
+                SELECT 1
+                FROM resenas r
+                WHERE r.curso_id = (
+                    SELECT curso_id FROM inscripciones WHERE id = OLD.inscripcion_id
+                  )
+                  AND r.usuario_id = (
+                    SELECT usuario_id FROM inscripciones WHERE id = OLD.inscripcion_id
+                  )
+                  AND r.eliminado_en IS NULL
+              )
               THEN 1
             ELSE 0
           END

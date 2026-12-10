@@ -37,6 +37,7 @@ import { useCart } from '../context/CartContext';
 import { useNavigate } from 'react-router-dom';
 import CourseCard from '../components/CourseCard';
 import LessonContent from '../components/LessonContent';
+import CourseReview from '../components/CourseReview';
 import { courseService } from '../services/courseService';
 import { courseContentService } from '../services/courseContentService';
 import { inscripcionService } from '../services/inscripcionService';
@@ -200,7 +201,7 @@ const Dashboard: React.FC = () => {
   const handleDownloadCertificate = (enrollment: Inscripcion, course: Course) => {
     if (enrollment.estado !== 'completada' || enrollment.progreso < 100) {
       setCertBlock(
-        'Completa el 100% del curso para poder descargar tu constancia.',
+        'Completa el 100% del curso (todas las lecciones y tu reseña) para poder descargar tu constancia.',
       );
       return;
     }
@@ -287,7 +288,7 @@ const Dashboard: React.FC = () => {
       enrollment.progreso < 100
     ) {
       setCertNameError(
-        'Completa el 100% del curso antes de generar tu constancia.',
+        'Completa el 100% del curso (lecciones y reseña) antes de generar tu constancia.',
       );
       return;
     }
@@ -388,6 +389,23 @@ const Dashboard: React.FC = () => {
       );
     } finally {
       setLessonSaving(null);
+    }
+  };
+
+  const refreshProgressAfterReview = async (
+    enrollmentId: string,
+    courseId: string,
+  ) => {
+    try {
+      const detail = await inscripcionService.getProgresoDetalle(enrollmentId);
+      if (detail) {
+        setProgressDetails((prev) => ({ ...prev, [courseId]: detail }));
+        setEnrollmentRevision((revision) => revision + 1);
+      }
+    } catch {
+      setProgressError(
+        'No se pudo actualizar el progreso después de guardar tu reseña.',
+      );
     }
   };
 
@@ -595,9 +613,21 @@ const Dashboard: React.FC = () => {
                       />
                       {enrollment.progreso < 100 && (
                         <Typography variant="caption" sx={{ color: '#B0B0B0', display: 'block', mt: 1 }}>
-                          Completa el 100% del curso para habilitar tu constancia.
+                          Completa todas las lecciones y deja tu reseña para llegar al 100% y habilitar tu constancia.
                         </Typography>
                       )}
+                    </Box>
+
+                    <Box sx={{ mb: 2 }}>
+                      <CourseReview
+                        usuarioId={user?.id ?? enrollment.usuarioId}
+                        cursoId={course.id}
+                        required
+                        dark
+                        onSaved={() =>
+                          refreshProgressAfterReview(enrollment.id, course.id)
+                        }
+                      />
                     </Box>
 
                     <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -807,6 +837,16 @@ const Dashboard: React.FC = () => {
                     <IconButton onClick={() => toggleCourseExpansion(course.id)}>
                       {expandedCourse === course.id ? <KeyboardArrowUp /> : <KeyboardArrowDown />}
                     </IconButton>
+                  </Box>
+
+                  <Box sx={{ mb: 2 }}>
+                    <CourseReview
+                      usuarioId={user?.id ?? enrollment.usuarioId}
+                      cursoId={course.id}
+                      onSaved={() =>
+                        refreshProgressAfterReview(enrollment.id, course.id)
+                      }
+                    />
                   </Box>
 
                   {expandedCourse === course.id && (
