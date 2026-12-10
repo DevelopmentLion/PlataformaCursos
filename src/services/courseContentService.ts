@@ -282,6 +282,8 @@ const buscarLeccion = (
  *   POST   /secciones/:seccionId/lecciones
  *   DELETE /lecciones/:leccionId
  *   POST   /lecciones/:leccionId/contenidos
+ *   PUT    /lecciones/:leccionId/contenidos/orden
+ *   PATCH  /contenidos/:contenidoId
  *   DELETE /contenidos/:contenidoId
  *
  * Los cuerpos se envían en snake_case, igual que las tablas SQLite.
@@ -618,6 +620,93 @@ export const courseContentService = {
     encontrada.leccion.contenido.push(nuevo);
     guardarStore(store);
     return nuevo;
+  },
+
+  editarContenido: async (
+    contenidoId: string,
+    data: Partial<NuevoContenidoInput>,
+  ): Promise<ContenidoLeccion | null> => {
+    if (isApiEnabled()) {
+      const response = await apiRequest<unknown>(`/contenidos/${contenidoId}`, {
+        method: 'PATCH',
+        body: {
+          titulo: data.titulo,
+          url: data.url,
+          contenido: data.contenido,
+          duracion: data.duracion,
+          tamano_archivo: data.tamanoArchivo,
+          descargable: data.descargable,
+          orden: data.orden,
+        },
+      });
+      return normalizarContenidoItem(response, '', data.orden ?? 0);
+    }
+
+    const store = leerStore();
+    for (const cursoId of Object.keys(store)) {
+      for (const seccion of store[cursoId].secciones) {
+        for (const leccion of seccion.lecciones) {
+          const indice = leccion.contenido.findIndex(
+            (item) => item.id === contenidoId,
+          );
+          if (indice < 0) continue;
+
+          leccion.contenido[indice] = {
+            ...leccion.contenido[indice],
+            ...(data.titulo !== undefined ? { titulo: data.titulo } : {}),
+            ...(data.url !== undefined ? { url: data.url } : {}),
+            ...(data.contenido !== undefined ? { contenido: data.contenido } : {}),
+            ...(data.duracion !== undefined ? { duracion: data.duracion } : {}),
+            ...(data.tamanoArchivo !== undefined
+              ? { tamanoArchivo: data.tamanoArchivo }
+              : {}),
+            ...(data.descargable !== undefined
+              ? { descargable: data.descargable }
+              : {}),
+            ...(data.orden !== undefined ? { orden: data.orden } : {}),
+          };
+          guardarStore(store);
+          return leccion.contenido[indice];
+        }
+      }
+    }
+    return null;
+  },
+
+  /**
+   * Guarda el orden de los contenidos de una lección.
+   * `contenidoIds` debe incluir todos los contenidos en el orden deseado.
+   */
+  reordenarContenidos: async (
+    leccionId: string,
+    contenidoIds: string[],
+  ): Promise<void> => {
+    if (isApiEnabled()) {
+      await apiRequest<unknown>(`/lecciones/${leccionId}/contenidos/orden`, {
+        method: 'PUT',
+        body: { contenidoIds },
+      });
+      return;
+    }
+
+    const store = leerStore();
+    const encontrada = buscarLeccion(store, leccionId);
+    if (!encontrada) {
+      throw new Error('La lección no existe');
+    }
+
+    const posiciones = new Map(
+      contenidoIds.map((id, index) => [id, index] as const),
+    );
+    encontrada.leccion.contenido = [...encontrada.leccion.contenido]
+      .sort(
+        (a, b) =>
+          (posiciones.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+          (posiciones.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+      )
+      .map((item, index) => ({ ...item, orden: index }));
+
+    guardarStore(store);
   },
 
   eliminarContenido: async (contenidoId: string): Promise<boolean> => {

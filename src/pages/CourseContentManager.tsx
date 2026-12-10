@@ -33,6 +33,11 @@ import {
   ExpandMore,
   Add,
   Delete,
+  Edit,
+  ArrowUpward,
+  ArrowDownward,
+  VerticalAlignTop,
+  VerticalAlignBottom,
   VideoLibrary,
   PictureAsPdf,
   Description,
@@ -48,6 +53,7 @@ import { courseContentService } from '../services/courseContentService';
 import LessonContent from '../components/LessonContent';
 import { ContentType } from '../types/content';
 import {
+  ContenidoLeccion,
   CursoContenido,
   PonderacionSeccionInput,
 } from '../types/cursoContenido';
@@ -338,6 +344,8 @@ const CourseContentManager: React.FC = () => {
     (resource) => resource.type === newContent.type,
   );
 
+  const esEdicionContenido = Boolean(contentDialog.contentId);
+
   const ponderacionGuardadaValida =
     !contenido || validarPonderacion(crearPonderacionEditor(contenido)) === null;
 
@@ -426,6 +434,36 @@ const CourseContentManager: React.FC = () => {
     }
   };
 
+  const handleEditContent = (lessonId: string, content: ContenidoLeccion) => {
+    setNewContent({
+      type: content.tipo,
+      title: content.titulo,
+      url: content.url || '',
+      content: content.contenido || '',
+      resourceId: '',
+      descargable: content.descargable !== false,
+    });
+    setUseExistingResource(false);
+    setContentDialog({ open: true, lessonId, contentId: content.id });
+  };
+
+  const resetContenidoForm = () => {
+    setNewContent({
+      type: 'video',
+      title: '',
+      url: '',
+      content: '',
+      resourceId: '',
+      descargable: true,
+    });
+    setUseExistingResource(false);
+  };
+
+  const cerrarContenidoDialog = () => {
+    setContentDialog({ open: false, lessonId: '', contentId: '' });
+    resetContenidoForm();
+  };
+
   const handleAddContent = async () => {
     const esTextoLibre = newContent.type === 'text';
     const titulo = newContent.title.trim() || (esTextoLibre ? 'Texto libre' : '');
@@ -444,44 +482,88 @@ const CourseContentManager: React.FC = () => {
       }
     }
 
-    let orden = 0;
-    if (contenido) {
-      for (const seccion of contenido.secciones) {
-        const leccion = seccion.lecciones.find(
-          (item) => item.id === contentDialog.lessonId,
-        );
-        if (leccion) {
-          orden = leccion.contenido.length;
-          break;
-        }
-      }
-    }
-
     try {
-      await courseContentService.crearContenido(contentDialog.lessonId, {
-        tipo: newContent.type,
-        titulo,
-        url: newContent.type === 'text' ? undefined : contentUrl,
-        contenido: newContent.type === 'text' ? contentText : undefined,
-        descargable: newContent.type === 'text' ? undefined : newContent.descargable,
-        orden,
-      });
+      if (contentDialog.contentId) {
+        await courseContentService.editarContenido(contentDialog.contentId, {
+          titulo,
+          url: newContent.type === 'text' ? undefined : contentUrl,
+          contenido: newContent.type === 'text' ? contentText : undefined,
+          descargable:
+            newContent.type === 'text' ? undefined : newContent.descargable,
+        });
+      } else {
+        let orden = 0;
+        if (contenido) {
+          for (const seccion of contenido.secciones) {
+            const leccion = seccion.lecciones.find(
+              (item) => item.id === contentDialog.lessonId,
+            );
+            if (leccion) {
+              orden = leccion.contenido.length;
+              break;
+            }
+          }
+        }
+
+        await courseContentService.crearContenido(contentDialog.lessonId, {
+          tipo: newContent.type,
+          titulo,
+          url: newContent.type === 'text' ? undefined : contentUrl,
+          contenido: newContent.type === 'text' ? contentText : undefined,
+          descargable: newContent.type === 'text' ? undefined : newContent.descargable,
+          orden,
+        });
+      }
+
       await cargarContenido();
-      setNewContent({
-        type: 'video',
-        title: '',
-        url: '',
-        content: '',
-        resourceId: '',
-        descargable: true,
-      });
-      setUseExistingResource(false);
+      resetContenidoForm();
       setContentDialog({ open: false, lessonId: '', contentId: '' });
     } catch (saveError) {
       setError(
         saveError instanceof Error
           ? saveError.message
+          : contentDialog.contentId
+          ? 'No se pudo actualizar el contenido.'
           : 'No se pudo agregar el contenido.',
+      );
+    }
+  };
+
+  /**
+   * Mueve un contenido dentro de su lección y guarda el nuevo orden.
+   * `destino` es el índice final (0 = primero, length - 1 = último).
+   */
+  const handleMoveContent = async (
+    lessonId: string,
+    contentId: string,
+    destino: number,
+  ) => {
+    const leccion = contenido?.secciones
+      .flatMap((seccion) => seccion.lecciones)
+      .find((item) => item.id === lessonId);
+    if (!leccion) return;
+
+    const ordenados = [...leccion.contenido].sort((a, b) => a.orden - b.orden);
+    const actual = ordenados.findIndex((item) => item.id === contentId);
+    if (actual < 0) return;
+
+    const indiceDestino = Math.max(0, Math.min(destino, ordenados.length - 1));
+    if (indiceDestino === actual) return;
+
+    const [movido] = ordenados.splice(actual, 1);
+    ordenados.splice(indiceDestino, 0, movido);
+
+    try {
+      await courseContentService.reordenarContenidos(
+        lessonId,
+        ordenados.map((item) => item.id),
+      );
+      await cargarContenido();
+    } catch (moveError) {
+      setError(
+        moveError instanceof Error
+          ? moveError.message
+          : 'No se pudo cambiar el orden del contenido.',
       );
     }
   };
@@ -664,7 +746,14 @@ const CourseContentManager: React.FC = () => {
                                 size="small"
                                 variant="outlined"
                                 startIcon={<Add />}
-                                onClick={() => setContentDialog({ open: true, lessonId: lesson.id, contentId: '' })}
+                                onClick={() => {
+                                  resetContenidoForm();
+                                  setContentDialog({
+                                    open: true,
+                                    lessonId: lesson.id,
+                                    contentId: '',
+                                  });
+                                }}
                               >
                                 Agregar Contenido
                               </Button>
@@ -684,7 +773,9 @@ const CourseContentManager: React.FC = () => {
                               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                                 Contenido de la lección:
                               </Typography>
-                              {lesson.contenido.map((content) => (
+                              {[...lesson.contenido]
+                                .sort((a, b) => a.orden - b.orden)
+                                .map((content, contentIndex, ordenados) => (
                                 <Box
                                   key={content.id}
                                   sx={{
@@ -711,21 +802,93 @@ const CourseContentManager: React.FC = () => {
                                   >
                                     {getContentTypeIcon(content.tipo)}
                                   </Box>
-                                  <Box sx={{ flex: 1 }}>
+                                  <Box sx={{ flex: 1, minWidth: 0 }}>
                                     <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                                      {content.titulo}
+                                      {contentIndex + 1}. {content.titulo}
                                     </Typography>
                                     <Typography variant="body2" color="text.secondary">
                                       {getContentTypeLabel(content.tipo)}
                                     </Typography>
                                   </Box>
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => handleDeleteContent(content.id)}
+                                  <Box
+                                    sx={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 0.25,
+                                      flexShrink: 0,
+                                    }}
                                   >
-                                    <Delete fontSize="small" />
-                                  </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      title="Mover al inicio"
+                                      disabled={contentIndex === 0}
+                                      onClick={() =>
+                                        handleMoveContent(lesson.id, content.id, 0)
+                                      }
+                                    >
+                                      <VerticalAlignTop fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      title="Mover una posición arriba"
+                                      disabled={contentIndex === 0}
+                                      onClick={() =>
+                                        handleMoveContent(
+                                          lesson.id,
+                                          content.id,
+                                          contentIndex - 1,
+                                        )
+                                      }
+                                    >
+                                      <ArrowUpward fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      title="Mover una posición abajo"
+                                      disabled={contentIndex === ordenados.length - 1}
+                                      onClick={() =>
+                                        handleMoveContent(
+                                          lesson.id,
+                                          content.id,
+                                          contentIndex + 1,
+                                        )
+                                      }
+                                    >
+                                      <ArrowDownward fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      title="Mover al final"
+                                      disabled={contentIndex === ordenados.length - 1}
+                                      onClick={() =>
+                                        handleMoveContent(
+                                          lesson.id,
+                                          content.id,
+                                          ordenados.length - 1,
+                                        )
+                                      }
+                                    >
+                                      <VerticalAlignBottom fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      color="primary"
+                                      title="Editar contenido"
+                                      onClick={() =>
+                                        handleEditContent(lesson.id, content)
+                                      }
+                                    >
+                                      <Edit fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      color="error"
+                                      title="Eliminar contenido"
+                                      onClick={() => handleDeleteContent(content.id)}
+                                    >
+                                      <Delete fontSize="small" />
+                                    </IconButton>
+                                  </Box>
                                 </Box>
                               ))}
                             </Box>
@@ -1098,9 +1261,13 @@ const CourseContentManager: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Dialog para agregar contenido */}
-      <Dialog open={contentDialog.open} onClose={() => setContentDialog({ open: false, lessonId: '', contentId: '' })} maxWidth="md" fullWidth>
-        <DialogTitle>Agregar Contenido a la Lección</DialogTitle>
+      {/* Dialog para agregar o editar contenido */}
+      <Dialog open={contentDialog.open} onClose={cerrarContenidoDialog} maxWidth="md" fullWidth>
+        <DialogTitle>
+          {esEdicionContenido
+            ? 'Editar Contenido de la Lección'
+            : 'Agregar Contenido a la Lección'}
+        </DialogTitle>
         <DialogContent>
           <Box sx={{ mt: 2 }}>
             <FormControl fullWidth sx={{ mb: 2 }}>
@@ -1108,6 +1275,7 @@ const CourseContentManager: React.FC = () => {
               <Select
                 value={newContent.type}
                 label="Tipo de Contenido"
+                disabled={esEdicionContenido}
                 onChange={(e) => {
                   setNewContent({ ...newContent, type: e.target.value as ContentType });
                   setUseExistingResource(false);
@@ -1121,7 +1289,7 @@ const CourseContentManager: React.FC = () => {
               </Select>
             </FormControl>
 
-            {newContent.type !== 'text' && (
+            {newContent.type !== 'text' && !esEdicionContenido && (
               <Box sx={{ mb: 3 }}>
                 <Typography variant="body2" sx={{ mb: 2, fontWeight: 500 }}>
                   Fuente del contenido:
@@ -1154,7 +1322,7 @@ const CourseContentManager: React.FC = () => {
               </Box>
             )}
 
-            {useExistingResource && newContent.type !== 'text' ? (
+            {useExistingResource && newContent.type !== 'text' && !esEdicionContenido ? (
               <Box sx={{ mb: 2 }}>
                 <FormControl fullWidth>
                   <InputLabel>Seleccionar Recurso</InputLabel>
@@ -1303,9 +1471,9 @@ const CourseContentManager: React.FC = () => {
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setContentDialog({ open: false, lessonId: '', contentId: '' })}>Cancelar</Button>
+          <Button onClick={cerrarContenidoDialog}>Cancelar</Button>
           <Button onClick={handleAddContent} variant="contained">
-            Agregar Contenido
+            {esEdicionContenido ? 'Guardar cambios' : 'Agregar Contenido'}
           </Button>
         </DialogActions>
       </Dialog>
