@@ -156,11 +156,6 @@ const Dashboard: React.FC = () => {
             enrolledCourses.length,
         )
       : 0;
-  const averageRating =
-    enrolledCourses.length > 0
-      ? enrolledCourses.reduce((sum, item) => sum + item.course.rating, 0) /
-        enrolledCourses.length
-      : 0;
   const userSavedCourses = courseService
     .getAllCourses()
     .filter((course) => savedCourses.includes(course.id));
@@ -484,7 +479,7 @@ const Dashboard: React.FC = () => {
       {/* Estadísticas */}
       <Box sx={{ 
         display: 'grid', 
-        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' },
+        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' },
         gap: 3,
         mb: 4 
       }}>
@@ -513,21 +508,6 @@ const Dashboard: React.FC = () => {
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   Progreso promedio
-                </Typography>
-              </Box>
-            </Box>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Star sx={{ fontSize: 40, color: '#f59e0b' }} />
-              <Box>
-                <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
-                  {averageRating.toFixed(1)}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Calificación promedio
                 </Typography>
               </Box>
             </Box>
