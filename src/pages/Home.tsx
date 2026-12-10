@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Container, Typography, Box, Button, Chip, TextField, IconButton } from '@mui/material';
 import { ArrowForward, Search as SearchIcon } from '@mui/icons-material';
 import CourseList from '../components/CourseList';
-import { courseService } from '../services/courseService';
+import { courseService, getBestsellerCourses } from '../services/courseService';
 import { useNavigate } from 'react-router-dom';
 
 const Home: React.FC = () => {
@@ -10,7 +10,10 @@ const Home: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const courses = courseService.getAllCourses();
-  const bestsellers = courses.filter((course) => course.bestseller);
+  const bestsellers = getBestsellerCourses(courses).map((course) => ({
+    ...course,
+    bestseller: true,
+  }));
   const recentCourses = courses.slice(0, 4);
 
   const categories = [

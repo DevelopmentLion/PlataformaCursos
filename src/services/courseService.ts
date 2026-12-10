@@ -157,6 +157,43 @@ const writeLocal = (courses: Course[]): void => {
   localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(courses));
 };
 
+/** Cantidad máxima de cursos mostrados como "más vendidos". */
+export const MAX_BESTSELLER_COURSES = 20;
+
+/**
+ * Ordena los cursos de más vendido a menos vendido.
+ * `studentsCount` representa las inscripciones/ventas reales del curso.
+ */
+export const sortCoursesBySales = (courses: Course[]): Course[] =>
+  [...courses].sort((a, b) => {
+    if (b.studentsCount !== a.studentsCount) {
+      return b.studentsCount - a.studentsCount;
+    }
+    if (b.rating !== a.rating) return b.rating - a.rating;
+    if (b.reviewsCount !== a.reviewsCount) {
+      return b.reviewsCount - a.reviewsCount;
+    }
+    return a.title.localeCompare(b.title);
+  });
+
+/**
+ * Devuelve los cursos más vendidos (hasta 20 por defecto).
+ * Basta con que un curso tenga una sola venta para entrar en la lista.
+ * Si todavía no hay ventas, se conservan los cursos marcados manualmente.
+ */
+export const getBestsellerCourses = (
+  courses: Course[],
+  limit = MAX_BESTSELLER_COURSES,
+): Course[] => {
+  const vendidos = courses.filter((course) => course.studentsCount > 0);
+  const base =
+    vendidos.length > 0
+      ? vendidos
+      : courses.filter((course) => course.bestseller);
+
+  return sortCoursesBySales(base).slice(0, limit);
+};
+
 const upsertLocal = (course: Course): void => {
   const courses = readLocal();
   const index = courses.findIndex((item) => item.id === course.id);
