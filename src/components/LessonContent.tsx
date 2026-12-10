@@ -198,9 +198,14 @@ const RecursoViewer: React.FC<{ item: ContenidoLeccion }> = ({ item }) => {
     const puedeDescargar = item.descargable !== false;
     // El parámetro toolbar=0 oculta la barra del visor PDF de Chromium; es una
     // medida disuasoria, no impide la descarga a un usuario avanzado.
+    // El parámetro v evita que el navegador reutilice una respuesta cacheada
+    // de antes de permitir incrustar los archivos (X-Frame-Options).
+    const [baseUrl] = url.split('#');
+    const separador = baseUrl.includes('?') ? '&' : '?';
+    const pdfUrl = `${baseUrl}${separador}v=2`;
     const pdfSrc = puedeDescargar
-      ? `${url}#view=FitH`
-      : `${url}#toolbar=0&navpanes=0&view=FitH`;
+      ? `${pdfUrl}#view=FitH`
+      : `${pdfUrl}#toolbar=0&navpanes=0&view=FitH`;
 
     return (
       <Box>
