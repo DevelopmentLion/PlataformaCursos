@@ -27,6 +27,7 @@ import {
   Radio,
   RadioGroup,
   FormControlLabel,
+  Checkbox,
 } from '@mui/material';
 import {
   ExpandMore,
@@ -280,6 +281,7 @@ const CourseContentManager: React.FC = () => {
     url: '',
     content: '',
     resourceId: '',
+    descargable: true,
   });
 
   const [useExistingResource, setUseExistingResource] = useState(false);
@@ -461,10 +463,18 @@ const CourseContentManager: React.FC = () => {
         titulo,
         url: newContent.type === 'text' ? undefined : contentUrl,
         contenido: newContent.type === 'text' ? contentText : undefined,
+        descargable: newContent.type === 'text' ? undefined : newContent.descargable,
         orden,
       });
       await cargarContenido();
-      setNewContent({ type: 'video', title: '', url: '', content: '', resourceId: '' });
+      setNewContent({
+        type: 'video',
+        title: '',
+        url: '',
+        content: '',
+        resourceId: '',
+        descargable: true,
+      });
       setUseExistingResource(false);
       setContentDialog({ open: false, lessonId: '', contentId: '' });
     } catch (saveError) {
@@ -1236,6 +1246,33 @@ const CourseContentManager: React.FC = () => {
                         newContent.type === 'video'
                           ? 'Pega la URL del video (YouTube, Vimeo, etc.)'
                           : 'Pega la URL del archivo o sube uno nuevo'
+                      }
+                    />
+
+                    <FormControlLabel
+                      sx={{ mb: 2, alignItems: 'flex-start', ml: 0 }}
+                      control={
+                        <Checkbox
+                          checked={newContent.descargable}
+                          onChange={(e) =>
+                            setNewContent({
+                              ...newContent,
+                              descargable: e.target.checked,
+                            })
+                          }
+                        />
+                      }
+                      label={
+                        <Box>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                            Permitir que los alumnos descarguen este archivo
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            Desactívalo si el recurso es solo para consulta (por ejemplo, material
+                            protegido por derechos de autor). El alumno podrá verlo dentro de la
+                            plataforma, pero se ocultarán los botones de descarga.
+                          </Typography>
+                        </Box>
                       }
                     />
 

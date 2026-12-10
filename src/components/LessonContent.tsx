@@ -3,7 +3,9 @@ import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import {
   AttachFile,
   Description,
+  Download,
   Image as ImageIcon,
+  LockOutlined,
   OpenInNew,
   PictureAsPdf,
   VideoLibrary,
@@ -72,6 +74,8 @@ const getVideoEmbedUrl = (rawUrl?: string): string | null => {
 
 const RecursoHeader: React.FC<{ item: ContenidoLeccion }> = ({ item }) => {
   const meta = TYPE_META[item.tipo] ?? TYPE_META.file;
+  const soloConsulta =
+    item.descargable === false && (item.tipo === 'pdf' || item.tipo === 'file');
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, mb: 1.5 }}>
@@ -96,6 +100,15 @@ const RecursoHeader: React.FC<{ item: ContenidoLeccion }> = ({ item }) => {
         </Typography>
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }}>
           <Chip size="small" label={meta.label} />
+          {soloConsulta && (
+            <Chip
+              size="small"
+              color="warning"
+              variant="outlined"
+              icon={<LockOutlined />}
+              label="Solo consulta"
+            />
+          )}
           {item.duracion && <Chip size="small" variant="outlined" label={item.duracion} />}
           {item.tamanoArchivo && (
             <Chip size="small" variant="outlined" label={item.tamanoArchivo} />
@@ -182,40 +195,120 @@ const RecursoViewer: React.FC<{ item: ContenidoLeccion }> = ({ item }) => {
   }
 
   if (item.tipo === 'pdf') {
+    const puedeDescargar = item.descargable !== false;
+    // El parámetro toolbar=0 oculta la barra del visor PDF de Chromium; es una
+    // medida disuasoria, no impide la descarga a un usuario avanzado.
+    const pdfSrc = puedeDescargar
+      ? `${url}#view=FitH`
+      : `${url}#toolbar=0&navpanes=0&view=FitH`;
+
     return (
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 1,
-          py: 4,
-          px: 2,
-          textAlign: 'center',
-          borderRadius: 2,
-          border: '1px dashed rgba(239, 68, 68, 0.5)',
-          background:
-            'linear-gradient(135deg, rgba(239, 68, 68, 0.14), rgba(239, 68, 68, 0.03))',
-        }}
-      >
-        <PictureAsPdf sx={{ fontSize: 56, color: '#ef4444' }} />
-        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-          Documento PDF
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
-          Abre el documento en una pestaña nueva para consultarlo.
-        </Typography>
+      <Box>
+        <Box
+          component="iframe"
+          src={pdfSrc}
+          title={item.titulo || 'Documento PDF'}
+          sx={{
+            width: '100%',
+            height: { xs: 420, sm: 640 },
+            border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: 1,
+            backgroundColor: '#fff',
+          }}
+        />
+
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            mt: 1.5,
+            flexWrap: 'wrap',
+          }}
+        >
+          {puedeDescargar ? (
+            <>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<Download />}
+                href={url}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Descargar PDF
+              </Button>
+              <Button
+                size="small"
+                variant="text"
+                startIcon={<OpenInNew />}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Abrir en pestaña nueva
+              </Button>
+            </>
+          ) : (
+            <Alert severity="info" icon={<LockOutlined />} sx={{ py: 0.25 }}>
+              Este documento es <strong>solo para consulta</strong> y no está
+              disponible para descarga.
+            </Alert>
+          )}
+        </Box>
+      </Box>
+    );
+  }
+
+  if (item.tipo === 'file') {
+    const puedeDescargar = item.descargable !== false;
+
+    if (!puedeDescargar) {
+      return (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <Alert severity="info" icon={<LockOutlined />} sx={{ py: 0.25 }}>
+            Este archivo es <strong>solo para consulta</strong>. Puedes abrirlo en
+            una pestaña nueva, pero no está pensado para descargarse.
+          </Alert>
+          <Box>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<OpenInNew />}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Ver archivo
+            </Button>
+          </Box>
+        </Box>
+      );
+    }
+
+    return (
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         <Button
           size="small"
           variant="contained"
+          startIcon={<Download />}
+          href={url}
+          download
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Descargar archivo
+        </Button>
+        <Button
+          size="small"
+          variant="text"
           startIcon={<OpenInNew />}
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          sx={{ mt: 0.5 }}
         >
-          Abrir PDF
+          Abrir en pestaña nueva
         </Button>
       </Box>
     );

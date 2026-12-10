@@ -44,6 +44,8 @@ export interface ContenidoLeccion {
   contenido?: string;
   duracion?: string;
   tamanoArchivo?: string;
+  /** Si el alumno puede descargar el archivo. Por defecto, sí. */
+  descargable?: boolean;
   orden: number;
 }
 
@@ -104,5 +106,6 @@ export interface NuevoContenidoInput {
   contenido?: string;
   duracion?: string;
   tamanoArchivo?: string;
+  descargable?: boolean;
   orden?: number;
 }

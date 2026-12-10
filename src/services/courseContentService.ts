@@ -34,6 +34,12 @@ const rawArray = (...values: unknown[]): unknown[] => {
   return [];
 };
 
+const esVerdadero = (value: unknown): boolean =>
+  value === true || value === 1 || value === '1' || value === 'true';
+
+const normalizarDescargable = (value: unknown): boolean =>
+  value === undefined || value === null ? true : esVerdadero(value);
+
 const normalizarObjetivo = (
   raw: unknown,
   cursoId: string,
@@ -86,6 +92,10 @@ const normalizarContenidoItem = (
     tamanoArchivo:
       readField<string>(item, 'tamanoArchivo', 'tamano_archivo') ||
       readField<string>(item, 'fileSize'),
+    descargable: normalizarDescargable(
+      readField<unknown>(item, 'descargable', 'allow_download') ??
+        readField<unknown>(item, 'allowDownload'),
+    ),
     orden: Number(readField<number>(item, 'orden', 'order') ?? index),
   };
 };
@@ -578,6 +588,7 @@ export const courseContentService = {
             contenido: data.contenido,
             duracion: data.duracion,
             tamano_archivo: data.tamanoArchivo,
+            descargable: data.descargable ?? true,
             orden: data.orden ?? 0,
           },
         },
@@ -600,6 +611,7 @@ export const courseContentService = {
       contenido: data.contenido,
       duracion: data.duracion,
       tamanoArchivo: data.tamanoArchivo,
+      descargable: data.descargable ?? true,
       orden: data.orden ?? encontrada.leccion.contenido.length,
     };
 
