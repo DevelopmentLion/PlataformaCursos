@@ -183,27 +183,37 @@ const RecursoViewer: React.FC<{ item: ContenidoLeccion }> = ({ item }) => {
 
   if (item.tipo === 'pdf') {
     return (
-      <Box>
-        <Box
-          component="iframe"
-          src={url}
-          title={item.titulo || 'PDF de la lección'}
-          sx={{
-            width: '100%',
-            height: 420,
-            border: '1px solid rgba(255,255,255,0.12)',
-            borderRadius: 1,
-            backgroundColor: '#fff',
-            mb: 1.5,
-          }}
-        />
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 1,
+          py: 4,
+          px: 2,
+          textAlign: 'center',
+          borderRadius: 2,
+          border: '1px dashed rgba(239, 68, 68, 0.5)',
+          background:
+            'linear-gradient(135deg, rgba(239, 68, 68, 0.14), rgba(239, 68, 68, 0.03))',
+        }}
+      >
+        <PictureAsPdf sx={{ fontSize: 56, color: '#ef4444' }} />
+        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+          Documento PDF
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
+          Abre el documento en una pestaña nueva para consultarlo.
+        </Typography>
         <Button
           size="small"
-          variant="outlined"
-          endIcon={<OpenInNew />}
+          variant="contained"
+          startIcon={<OpenInNew />}
           href={url}
           target="_blank"
           rel="noopener noreferrer"
+          sx={{ mt: 0.5 }}
         >
           Abrir PDF
         </Button>
