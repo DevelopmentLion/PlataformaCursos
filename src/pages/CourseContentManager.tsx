@@ -783,7 +783,8 @@ const CourseContentManager: React.FC = () => {
                                     alignItems: 'center',
                                     gap: 2,
                                     p: 2,
-                                    backgroundColor: '#f8fafc',
+                                    backgroundColor: 'rgba(255,255,255,0.06)',
+                                    border: '1px solid rgba(255,255,255,0.12)',
                                     borderRadius: 1,
                                     mb: 1,
                                   }}
@@ -1084,7 +1085,8 @@ const CourseContentManager: React.FC = () => {
                               alignItems: 'center',
                               flexWrap: 'wrap',
                               p: 1.5,
-                              backgroundColor: '#f8fafc',
+                              backgroundColor: 'rgba(255,255,255,0.06)',
+                              border: '1px solid rgba(255,255,255,0.12)',
                               borderRadius: 1,
                             }}
                           >
